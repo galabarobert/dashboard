@@ -6548,6 +6548,12 @@ body{background-image:radial-gradient(ellipse 68% 55% at 28% 19%,rgba(17,103,169
   #stage #radioPanel .radioHeading strong {font-size:23px!important;line-height:1.1!important;}
 }
 </style>
+<style id="dashboard-stability-fixes">#radioPanel .radioFooter.radioError{display:flex!important;position:absolute;bottom:2px;left:12px;right:12px;z-index:20;background:#183750;padding:3px 7px;border-radius:6px;pointer-events:none}#radioPanel .radioFooter.radioError #radioStatus{white-space:normal;flex:1!important}</style>
+<style id="dashboard-startup-no-flash">
+/* Timeline is moved to shiftBox by the existing smart-notice initializer. */
+html body #stage #weekDashboard #weekQmeTimeline{display:none!important;}
+html body #stage #shiftBox .workdayGrid{visibility:hidden!important;pointer-events:none!important;}
+</style>
 </head>
 
 <body>
@@ -6564,7 +6570,7 @@ body{background-image:radial-gradient(ellipse 68% 55% at 28% 19%,rgba(17,103,169
     <div id="tempNow"></div>
 </div>
 
-<div id="clock-box">
+<div id="clock-box"><button type="button" id="weekUnifiedAdd" aria-label="Pridať audit alebo neprítomnosť" title="Pridať udalosť">+</button>
     <div id="time" class="glow"></div>
 
     <div id="dateWeek"></div>
@@ -6667,6 +6673,7 @@ body{background-image:radial-gradient(ellipse 68% 55% at 28% 19%,rgba(17,103,169
      <div id="weekQmeTimeline" class="weekQmeTimeline" aria-label="Časová os obsadenosti Q_ME">
        <div class="qmeTimelineTrackWrap">
          <span id="qmeAxisDate" class="qmeAxisDate" hidden></span>
+         <div id="qmeFixedTitle">Q_ME</div>
          <span id="meetingRoomIndicator" class="meetingRoomIndicator unknown qmeTopIndicator" role="status">Načítavam rozpis</span>
          <div class="qmeTimelineTrack">
            <div id="qmeTimelineBusyLayer" class="qmeTimelineBusyLayer"></div>
@@ -6678,7 +6685,7 @@ body{background-image:radial-gradient(ellipse 68% 55% at 28% 19%,rgba(17,103,169
        </div>
      </div>
      <div class="weekAddMenuAnchor">
-       <button type="button" id="weekUnifiedAdd" aria-label="Pridať audit alebo neprítomnosť" title="Pridať udalosť">+</button>
+       
      </div>
    </div>
    <div class="qmeSummary">
@@ -6718,7 +6725,7 @@ body{background-image:radial-gradient(ellipse 68% 55% at 28% 19%,rgba(17,103,169
    <label id="weekEditorMainLabel"><span id="weekEditorMainText">Zákazník</span><input id="weekEditorMain" maxlength="120" required></label>
    <label id="weekEditorTypeLabel"><span>Typ udalosti (napr. audit, návšteva, interný)</span><input id="weekEditorKind" maxlength="100"></label>
    <div class="weekEditorDates"><label><span>Začiatok</span><input id="weekEditorFrom" type="date" required></label><label><span>Koniec (nepovinné)</span><input id="weekEditorTo" type="date"></label></div>
-   <div class="weekEditorButtons"><button type="button" class="weekDelete" id="weekEditorDelete" hidden>Vymazať</button><button type="button" class="weekCancel" id="weekEditorCancel">Zrušiť</button><button type="submit" class="weekSave">Uložiť</button></div>
+   <div class="weekEditorButtons"><button type="button" class="weekDelete" id="weekEditorDelete" hidden>Vymazať</button><button type="submit" class="weekSave">Uložiť</button><button type="button" class="weekCancel" id="weekEditorCancel">Zrušiť</button></div>
   </form>
  </div>
 </div>
@@ -6817,7 +6824,9 @@ function firebaseListen(path, callback){
   const ref = firebaseDb.ref(path);
   const handler = snapshot=>{
     const val = snapshot.val();
-    if(val !== null && val !== undefined) callback(val);
+    if(val != null) callback(val);
+    else if(path!=='customAudits' && path!=='officeLeave') callback(path==='dashboardCustomHolidays'||path==='dashboardCustomNamedays'?[]:{});
+    else if(!window.dashboardRecordSync) callback([]);
   };
   ref.on('value', handler, e=>console.warn('Firebase počúvanie zlyhalo ('+path+'):', e));
   if(!firebaseLegacyListeners.has(path)) firebaseLegacyListeners.set(path, []);
@@ -7270,12 +7279,13 @@ function dashboardIsWorkHoliday(date){
  return delta===-2||delta===1;
 }
 
+function dashboardIsWorkingDay(d){let overrides={};try{overrides=JSON.parse(localStorage.getItem('dashboardWorkdayOverrides')||'{}')||{};}catch(e){}const k=isoLocalDate(d);if(Object.prototype.hasOwnProperty.call(overrides,k))return overrides[k]===false;return d.getDay()>0&&d.getDay()<6&&!dashboardIsWorkHoliday(d);}
 function nextWeekdayTime(from, hour, minute){
   const d=new Date(from);
   d.setSeconds(0,0);
   d.setHours(hour,minute,0,0);
   if(d<=from) d.setDate(d.getDate()+1);
-  while(d.getDay()===0 || d.getDay()===6 || dashboardIsWorkHoliday(d)){
+  while(!dashboardIsWorkingDay(d)){
     d.setDate(d.getDate()+1);
   }
   d.setHours(hour,minute,0,0);
@@ -7310,10 +7320,12 @@ function getISOWeek(d){
 }
 
 let lastHeaderKey="";
-function updateTime(){
-  const n=new Date();
-  time.innerText=n.toLocaleTimeString("sk-SK",{hour12:false,timeZone:'Europe/Bratislava'});
-  updateWorldTimes(n);
+const dashboardSkCalendar=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Bratislava',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+function dashboardSkNow(real = new Date()){const p=Object.fromEntries(dashboardSkCalendar.formatToParts(real).map(x=>[x.type,x.value]));return new Date(+p.year,+p.month-1,+p.day,+p.hour,+p.minute,+p.second);}
+function updateTime(real = new Date()){
+  const n=dashboardSkNow(real);
+  const clockText=real.toLocaleTimeString("sk-SK",{hour12:false,timeZone:'Europe/Bratislava'});if(time.innerText!==clockText)time.innerText=clockText;
+  updateWorldTimes(real);
   const headerKey=n.toDateString()+"|"+getNameday(n);
   if(headerKey===lastHeaderKey)return;
   lastHeaderKey=headerKey;
@@ -7637,7 +7649,7 @@ function rainTwoHoursMarkup(data){
 async function loadWeather(){
  let usingCachedData=false;
  try{
-  const res=await fetch("https://api.open-meteo.com/v1/forecast?latitude=48.24&longitude=18.32&hourly=temperature_2m,apparent_temperature,weather_code,precipitation_probability,precipitation,wind_speed_10m,wind_direction_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,wind_speed_10m_max,wind_direction_10m_dominant,precipitation_sum,precipitation_probability_max&current=temperature_2m,apparent_temperature,weather_code,precipitation,wind_speed_10m,wind_direction_10m&minutely_15=precipitation&forecast_minutely_15=16&forecast_days=7&timezone=Europe%2FBratislava");
+  const res=await fetch("https://api.open-meteo.com/v1/forecast?latitude=48.24&longitude=18.32&hourly=temperature_2m,apparent_temperature,weather_code,precipitation_probability,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,snowfall&daily=weather_code,temperature_2m_max,temperature_2m_min,wind_speed_10m_max,wind_direction_10m_dominant,precipitation_sum,precipitation_probability_max&current=temperature_2m,apparent_temperature,weather_code,precipitation,wind_speed_10m,wind_direction_10m&minutely_15=precipitation&forecast_minutely_15=16&forecast_days=7&timezone=Europe%2FBratislava");
   if(!res.ok) throw new Error('Počasie HTTP '+res.status);
   const data=await res.json();
   if(!validVrábleWeather(data)) throw new Error('Neúplné údaje predpovede');
@@ -7999,13 +8011,15 @@ async function worldWeather(){
 }
 
 // SMENA
-let shiftAlertPlayed=false;
+let shiftAlertPlayed=false,shiftAlertPlayedDay='';
 
 function updateShift(){
-  const n=new Date();
-  const s=new Date(); s.setHours(7,0,0,0);
-  const e=new Date(); e.setHours(15,0,0,0);
-  const a=new Date(); a.setHours(14,45,0,0);
+  const n=dashboardSkNow();
+  const dayKey=isoLocalDate(n);if(shiftAlertPlayedDay!==dayKey){shiftAlertPlayed=false;shiftAlertPlayedDay=dayKey;}
+  if(!dashboardIsWorkingDay(n))return;
+  const s=new Date(n); s.setHours(7,0,0,0);
+  const e=new Date(n); e.setHours(15,0,0,0);
+  const a=new Date(n); a.setHours(14,45,0,0);
 
   if(n>=s && n<=e){
     if(n>=a && n<new Date(a.getTime()+5*60000) && !shiftAlertPlayed){
@@ -8040,19 +8054,21 @@ function playAlert(){
     gain2.gain.setValueAtTime(0.4,ctx.currentTime);
     gain2.gain.exponentialRampToValueAtTime(0.02,ctx.currentTime+3.5);
     osc2.start(ctx.currentTime);
-    osc2.stop(ctx.currentTime+3.5);
+    osc2.stop(ctx.currentTime+3.5);osc2.onended=()=>ctx.close().catch(()=>{});
   } catch(e){}
 }
 
-let lunchAlertPlayed=false;
+let lunchAlertPlayed=false,lunchAlertPlayedDay='';
 let lunchEndAlertPlayed=false;
 
 function updateLunch(){
-  const n=new Date();
-  const s=new Date();s.setHours(7,0,0,0);
-  const l=new Date();l.setHours(10,30,0,0);
-  const a=new Date();a.setHours(10,15,0,0);
-  const e=new Date();e.setHours(15,0,0,0);
+  const n=dashboardSkNow();
+  const dayKey=isoLocalDate(n);if(lunchAlertPlayedDay!==dayKey){lunchAlertPlayed=false;lunchAlertPlayedDay=dayKey;}
+  if(!dashboardIsWorkingDay(n))return;
+  const s=new Date(n);s.setHours(7,0,0,0);
+  const l=new Date(n);l.setHours(10,30,0,0);
+  const a=new Date(n);a.setHours(10,15,0,0);
+  const e=new Date(n);e.setHours(15,0,0,0);
 
   if(n>=s&&n<e){
     if(n>=a&&n<new Date(a.getTime()+5*60000)&&!lunchAlertPlayed){
@@ -8067,9 +8083,9 @@ function updateLunch(){
 
 // DOVOLENKA + VIANOCE + ZMENA + OBED
 function updateVacation(){
-  const n=new Date();
+  const n=dashboardSkNow();
   const day=n.getDay();
-  const isWeekday=day>=1 && day<=5 && !dashboardIsWorkHoliday(n);
+  const isWeekday=dashboardIsWorkingDay(n);
   const shiftStart=new Date(n); shiftStart.setHours(7,0,0,0);
   const shiftEnd=new Date(n); shiftEnd.setHours(15,0,0,0);
   const lunchStart=new Date(n); lunchStart.setHours(10,30,0,0);
@@ -8559,7 +8575,9 @@ function refreshArchiveOpenViews(){
  if(legacy?.classList.contains('isOpen'))openExpiredArchive(legacy.dataset.type);
 }
 firebaseListen(archiveRemovedKey,remote=>{
- if(mergeArchiveMap(archiveRemoved,remote)){
+ const normalized={audit:remote?.audit||{},leave:remote?.leave||{}};
+ if(JSON.stringify(archiveRemoved)!==JSON.stringify(normalized)){
+   archiveRemoved.audit=normalized.audit;archiveRemoved.leave=normalized.leave;
    localStorage.setItem(archiveRemovedKey,JSON.stringify(archiveRemoved));
    // Prijatá zmena zo servera nesmie vyvolať ďalší automatický zápis.
    // Lokálne upravíme archív; zápis nastane až pri skutočnej úprave používateľa.
@@ -8568,7 +8586,9 @@ firebaseListen(archiveRemovedKey,remote=>{
  }
 });
 firebaseListen(archiveEditsKey,remote=>{
- if(mergeArchiveMap(archiveEdits,remote)){
+ const normalized={audit:remote?.audit||{},leave:remote?.leave||{}};
+ if(JSON.stringify(archiveEdits)!==JSON.stringify(normalized)){
+   archiveEdits.audit=normalized.audit;archiveEdits.leave=normalized.leave;
    localStorage.setItem(archiveEditsKey,JSON.stringify(archiveEdits));
    // Prijatá zmena zo servera nesmie vyvolať ďalší automatický zápis.
    // Lokálne upravíme archív; zápis nastane až pri skutočnej úprave používateľa.
@@ -8581,7 +8601,7 @@ firebaseListen(expiredArchiveKey,remote=>{
  const prior=JSON.stringify(expiredEventArchives);
  for(const type of ['audit','leave']){
    expiredEventArchives[type]=uniqueArchiveEntries(
-     [...expiredEventArchives[type],...(Array.isArray(remote[type])?remote[type]:[])],type);
+     (Array.isArray(remote[type])?remote[type]:[]),type);
  }
  writeArchiveLocal();
  const merged=JSON.stringify(expiredEventArchives);
@@ -9116,8 +9136,8 @@ function renderCustomAudits(){
     tr.onclick=function(e){ e.stopPropagation(); editAudit(a.id); };
     tr.innerHTML=
       `<td class="eventDateCell" style="padding:8px 4px;text-align:center;white-space:nowrap;overflow:hidden;">${datum}</td>`+
-      `<td style="padding:8px 4px;text-align:center;white-space:nowrap;overflow:hidden;">${a.zak||''}</td>`+
-      `<td style="padding:8px 4px;text-align:center;white-space:nowrap;overflow:hidden;">${a.typ}</td>`+
+      `<td style="padding:8px 4px;text-align:center;white-space:nowrap;overflow:hidden;">${escapeHolidayText(a.zak||'')}</td>`+
+      `<td style="padding:8px 4px;text-align:center;white-space:nowrap;overflow:hidden;">${escapeHolidayText(a.typ||'')}</td>`+
       `<td style="padding:8px 4px;text-align:center;white-space:nowrap;overflow:hidden;" class="daysToAudit" data-date="${a.date}"${a.dateEnd?` data-end="${a.dateEnd}"`:''}>-</td>`;
     formRow.parentNode.insertBefore(tr, formRow);
     Array.from(tr.children).slice(0,3).forEach(td=>shrinkToFit(td));
@@ -9131,12 +9151,12 @@ function renderCustomAudits(){
 
 // LOOP – každú sekundu
 setInterval(()=>{
-  updateTime();
+  if(!window.dashboardSmartClockActive) updateTime();
   
 },1000);
 
 // Po návrate z režimu spánku zosúlaď všetky hodiny aj pred prvým časovačom.
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)updateTime();});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!window.dashboardSmartClockActive)updateTime();});
 
 // MINÚTOVÁ SLUČKA
 setInterval(()=>{
@@ -9503,7 +9523,7 @@ function startNewsFeed(){
   restoreSavedNews();
   requestAnimationFrame(setNewsMarqueeSpeed);
   updateNewsQueue();
-  setInterval(updateNewsQueue,60*1000);
+  setInterval(updateNewsQueue,5*60*1000);
   window.addEventListener('online',updateNewsQueue);
   document.addEventListener('visibilitychange',()=>{
     if(!document.hidden && (!lastNewsSuccess || Date.now()-lastNewsSuccess.getTime()>60*1000)) updateNewsQueue();
@@ -9728,7 +9748,7 @@ if(typeof ResizeObserver!=='undefined'){
  const $=id=>document.getElementById(id),audio=$('radioAudio'),status=$('radioStatus'),play=$('radioPlay'),vol=$('radioVolume');
  let selected=stations[0],wanted=false,attempt=0,timer,sourceIndex=0,nextSwitchAt=0;
  // Ručné prehrávanie mimo časového plánu je lokálna, dočasná výnimka.
- let manualOutsideSchedule=false;
+ let manualOutsideSchedule=false,retryTimer=null,retryCount=0;
  const schedule=$('radioSchedule');
  const rotation=$('radioRotate'),rotationStatus=$('radioRotationStatus'),hour=60*60*1000;
  const read=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
@@ -9756,7 +9776,7 @@ if(typeof ResizeObserver!=='undefined'){
   return next;
  }
  const nowPlaying=$('radioNowPlaying');
- let metadataToken=0,metadataRequest=0,metadataMisses=0;
+ let metadataToken=0,metadataRequest=0,metadataMisses=0,metadataBusy=false;
  const funMounts={'Fun Rádio':'funpgm256.mp3','Fun Dance':'dance128.mp3','Fun Milenialky':'milenialky128.mp3'};
  const cleanSong=s=>typeof s==='string'?s.replace(/\s+/g,' ').trim().slice(0,150):'';
  function showSong(title){
@@ -9827,7 +9847,9 @@ if(typeof ResizeObserver!=='undefined'){
   return extractOfficialSong(html,station);
  }
  async function fetchSongMetadata(){
-  if(!wanted||audio.paused||document.hidden)return;
+  if(metadataBusy||!wanted||audio.paused||document.hidden)return;
+  metadataBusy=true;
+  try {
   const station=selected[0],mount=funMounts[station];
   if(!mount&&!officialPlaylistPages[station]&&!icecastMetadata[station]){showSong('');return;}
   const token=metadataToken,request=++metadataRequest;
@@ -9855,23 +9877,32 @@ if(typeof ResizeObserver!=='undefined'){
   if(token!==metadataToken||request!==metadataRequest||!wanted||audio.paused||selected[0]!==station)return;
   if(song){metadataMisses=0;showSong(song);}
   else if(++metadataMisses>=2){showSong('');}
+  } catch(e){console.warn('Metadáta rádia:',e);} finally {metadataBusy=false;}
  }
  // Aktualizácia každých 5 sekúnd; obnova aj po návrate na kartu.
- setInterval(fetchSongMetadata,5000);
+ setInterval(fetchSongMetadata,15000);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)fetchSongMetadata();});
  const stored=read('dashboardRadioVolume');vol.value=stored!==null&&Number.isFinite(+stored)?Math.max(0,Math.min(100,+stored)):60;
  function volume(){audio.volume=+vol.value/100;$('radioVolumeLabel').textContent=vol.value+' %';save('dashboardRadioVolume',vol.value)}volume();
  function controls(){play.textContent=wanted?'■':'▶';play.setAttribute('aria-label',wanted?'Zastaviť rádio':'Spustiť rádio');$('radioPanel').classList.toggle('radioIsPlaying',wanted);}
  function selection(){$('radioWebsite').textContent='Web rádia ↗';[...$('radioStations').children].forEach((b,i)=>b.setAttribute('aria-pressed',String(stations[i]===selected)));$('radioWebsite').hidden=!selected[2];if(selected[2])$('radioWebsite').href=selected[2];}
- function stop(){resetSong();wanted=false;manualOutsideSchedule=false;attempt++;nextSwitchAt=0;updateRotation();clearTimeout(timer);audio.pause();audio.removeAttribute('src');audio.load();controls();}
- function fail(message){stop();status.textContent=message;}
+ function stop(){status.closest('.radioFooter').classList.remove('radioError');audio.onerror=null;clearTimeout(retryTimer);retryTimer=null;retryCount=0;resetSong();wanted=false;manualOutsideSchedule=false;attempt++;nextSwitchAt=0;updateRotation();clearTimeout(timer);audio.pause();audio.removeAttribute('src');audio.load();controls();}
+ function fail(message){stop();status.textContent=message;status.closest('.radioFooter').classList.add('radioError');}
+ function retry(message){
+  if(!wanted||retryTimer!==null)return;
+  clearTimeout(timer);attempt++;audio.onerror=null;audio.pause();
+  const delay=[5000,15000,30000,60000][Math.min(retryCount++,3)];
+  status.textContent=message+' • obnova o '+delay/1000+' s';
+  status.closest('.radioFooter').classList.add('radioError');
+  retryTimer=setTimeout(()=>{retryTimer=null;if(wanted)start('retry');},delay);
+ }
  function start(mode='auto'){
   const outside=!inWindow();
-  const allowManualOutside=outside&&schedule.checked&&(mode==='manual'||(mode==='rotation'&&manualOutsideSchedule));
+  const allowManualOutside=outside&&schedule.checked&&(mode==='manual'||((mode==='rotation'||mode==='retry')&&manualOutsideSchedule));
   if(schedule.checked&&outside&&!allowManualOutside){stop();status.textContent='Čakám na 6:00 • rádio môžeš spustiť aj ručne.';return;}
   if(schedule.checked&&!outside)startedDay=clock().day;
   remainingStations=remainingStations.filter(s=>s!==selected);
-  stop();manualOutsideSchedule=allowManualOutside;wanted=true;const token=++attempt;controls();
+  const oldRetries=retryCount,oldSwitch=nextSwitchAt;stop();if(mode==='retry'){retryCount=oldRetries;nextSwitchAt=oldSwitch;}status.closest('.radioFooter').classList.remove('radioError');manualOutsideSchedule=allowManualOutside;wanted=true;const token=++attempt;controls();
   sourceIndex=0;
   const sources=selected[0]==='Fun Rádio'?[selected[1],'https://stream.funradio.sk/fun192.mp3','https://stream.funradio.sk/fun128.mp3']:[selected[1]];
   function connect(){
@@ -9889,7 +9920,7 @@ if(typeof ResizeObserver!=='undefined'){
     if(token!==attempt||switching)return;
     switching=true;clearTimeout(timer);
     if(sourceIndex+1<sources.length){sourceIndex++;audio.pause();setTimeout(()=>{switching=false;connect();},0);}
-    else {recordHealth(selected,false,'prehrávanie zlyhalo');fail('Stream je nedostupný. Skús znova, inú stanicu alebo web rádia.');}
+    else {recordHealth(selected,false,'prehrávanie zlyhalo');retry('Stream je nedostupný');}
   }
   audio.onerror=()=>{if(wanted)fallback();};connect();
  }
@@ -9991,9 +10022,10 @@ if(typeof ResizeObserver!=='undefined'){
  document.addEventListener('visibilitychange',checkRotation);
  window.addEventListener('pageshow',checkRotation);
  updateRotation();
- audio.addEventListener('playing',()=>{if(!wanted)return;fetchSongMetadata();recordHealth(selected,true,'práve hrá');clearTimeout(timer);if(rotation.checked&&!nextSwitchAt)nextSwitchAt=Date.now()+hour;updateRotation();status.textContent='● Naživo: '+selected[0];});
- audio.addEventListener('waiting',()=>{if(wanted)status.textContent='Načítavam zvuk: '+selected[0]+'…';});
- audio.addEventListener('ended',()=>{if(wanted)fail('Vysielanie sa skončilo. Klikni na ▶ pre nové pripojenie.');});
+ audio.addEventListener('playing',()=>{if(!wanted)return;retryCount=0;status.closest('.radioFooter').classList.remove('radioError');fetchSongMetadata();recordHealth(selected,true,'práve hrá');clearTimeout(timer);if(rotation.checked&&!nextSwitchAt)nextSwitchAt=Date.now()+hour;updateRotation();status.textContent='● Naživo: '+selected[0];});
+ function onStall(){if(!wanted||retryTimer!==null)return;status.textContent='Načítavam zvuk: '+selected[0]+'…';clearTimeout(timer);timer=setTimeout(()=>retry('Zvuk sa zasekol'),20000);}
+ audio.addEventListener('waiting',onStall);audio.addEventListener('stalled',onStall);
+ audio.addEventListener('ended',()=>{if(wanted)retry('Vysielanie sa skončilo');});
  checkSchedule();
 })();
 </script>
@@ -10871,6 +10903,8 @@ document.addEventListener('keydown',e=>{
     return 'o '+hours+' h';
   }
   // Spoločný zoznam s pôvodným rozložením 5 stĺpcov a pôvodnou veľkosťou písma.
+  window.dashboardSmartMeetingSnapshot=()=>({fresh:meetingIsFresh(),events:normalizedMeetings(),date:meetingPayload?.datum});
+  window.dashboardSmartCalendarSnapshot=()=>allItems(atMidnight(dashboardSkNow()));
   function render(){
     try{
       refreshMeetingIndicator();
@@ -10885,10 +10919,10 @@ document.addEventListener('keydown',e=>{
       const todayKey=localDateSk(now);
       const meetingRows=meetingIsFresh()?meetingEvents().filter(e=>e.koniec>now)
         .map(e=>({type:'meeting',title:e.nazov,start:e.zaciatok,end:e.koniec,show:e.zaciatok,meta:'Q_ME'})):[];
-      const maxRows=9;
+      const maxRows=8;
       const shownMeetings=meetingRows.slice(0,maxRows-(work.length?1:0));
       const visibleRows=[...shownMeetings,...work.slice(0,maxRows-shownMeetings.length)];
-      list.classList.toggle('qmeDense',visibleRows.length>=8);
+      list.classList.toggle('qmeDense',visibleRows.length>=7);
       list.classList.remove('weekNearestOnly');
       list.classList.add('weekScrollable');
       const range=document.getElementById('weekDateRange');
@@ -11231,9 +11265,26 @@ document.addEventListener('keydown',e=>{
     if(obj.format!=='vrable-dashboard-backup'||!obj.data||typeof obj.data!=='object'){alert('Nie je to záloha Dashboardu Vráble.');return;}
     const summary=backupKeys.filter(k=>Object.prototype.hasOwnProperty.call(obj.data,k)).map(k=>k+': '+(Array.isArray(obj.data[k])?obj.data[k].length+' položiek':'záznam')).join('\n');
     if(!confirm('Obnoviť vybrané údaje zo zálohy?\n\n'+summary+'\n\nExistujúce údaje v týchto sekciách sa nahradia.'))return;
-    for(const k of backupKeys){if(Object.prototype.hasOwnProperty.call(obj.data,k)&&obj.data[k]!==null)localStorage.setItem(k,JSON.stringify(obj.data[k]));}
-    if(Array.isArray(obj.data.customAudits)){auditData=obj.data.customAudits;saveAudits();}
-    if(Array.isArray(obj.data.officeLeave)){leaveData=obj.data.officeLeave;saveLeave();}
+    const updates={}, restored={};
+    const arrayKeys=new Set(['customAudits','officeLeave','dashboardCustomNamedays','dashboardCustomHolidays']);
+    try{
+      for(const k of backupKeys){
+        if(!Object.prototype.hasOwnProperty.call(obj.data,k)||obj.data[k]===null)continue;
+        const v=obj.data[k];if(arrayKeys.has(k)?!Array.isArray(v):(!v||typeof v!=='object'||Array.isArray(v)))throw Error('Neplatná sekcia: '+k);
+        restored[k]=v;
+        if(k==='dashboardWorkdayOverrides')continue;
+        if(k==='customAudits'||k==='officeLeave'){
+          const kind=k==='customAudits'?'audit':'leave',node=kind==='audit'?'audits':'leaves',rows={};
+          for(const x of v){if(!x||x.id==null)throw Error('Záznam bez ID: '+k);rows[key(x.id)]=x;}
+          updates['dashboardV2/'+node]=rows;updates['dashboardV2/migrated/'+kind]=true;
+        }
+        updates[k]=v;
+      }
+      if(!firebaseDb||!firebase.auth().currentUser)throw Error('Firebase nie je dostupný. Obnova nebola vykonaná.');
+      if(!(await firebaseDb.ref('.info/connected').once('value')).val())throw Error('Firebase je offline.');
+      if(Object.keys(updates).length)await firebaseDb.ref().update(updates);
+      for(const [k,v] of Object.entries(restored))localStorage.setItem(k,JSON.stringify(v));
+    }catch(e){alert('Obnova zlyhala: '+e.message);return;}
     alert('Záloha bola obnovená. Stránka sa znovu načíta.');location.reload();
    };
  });}
@@ -11270,30 +11321,29 @@ document.addEventListener('keydown',e=>{
  const key=id=>btoa(unescape(encodeURIComponent(String(id)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');
  const localName={audit:'customAudits',leave:'officeLeave'},nodeName={audit:'audits',leave:'leaves'};
  const ref=kind=>firebaseDb.ref('dashboardV2/'+nodeName[kind]);
+ const migrationRef=kind=>firebaseDb.ref('dashboardV2/migrated/'+kind);
  const makeSnapshot=arr=>new Map((arr||[]).filter(x=>x?.id!=null).map(x=>[key(x.id),JSON.stringify(x)]));
- sync.save=function(kind,arr){if(!firebaseDb)return;if(!sync.ready[kind]){firebaseSave(localName[kind],arr);return;}const incoming=makeSnapshot(arr),prior=sync.snapshots[kind],update={};
+ sync.save=function(kind,arr){if(!firebaseDb)return;if(!sync.ready[kind]){console.warn('Synchronizácia ešte nie je pripravená');return;}const incoming=makeSnapshot(arr),prior=sync.snapshots[kind],update={};
    for(const [id,val] of incoming)if(prior.get(id)!==val)update[id]=JSON.parse(val);
    for(const id of prior.keys())if(!incoming.has(id))update[id]=null;
    sync.snapshots[kind]=incoming;
-   if(Object.keys(update).length)ref(kind).update(update).catch(e=>{console.warn('Individuálna synchronizácia zlyhala, skúšam starší spôsob:',e);firebaseSave(localName[kind],arr);});
+   if(Object.keys(update).length)ref(kind).update(update).catch(e=>{console.error('Synchronizácia záznamov zlyhala:',e);setApiStatus('firebase',false);});
  };
  window.dashboardRecordSync=sync;
  async function boot(kind){if(!firebaseDb){if(typeof window.dashboardWeekMarkDataReady==='function')window.dashboardWeekMarkDataReady(kind);return;}try{
-   const root=ref(kind);const snap=await root.once('value');const val=snap.val();
-   const local=kind==='audit'?auditData:leaveData;
-   if(!val||Object.keys(val).length===0){
-      const initial={};for(const x of local)if(x?.id!=null)initial[key(x.id)]=x;
-      if(Object.keys(initial).length)await root.update(initial);
-   }
+   const root=ref(kind);
+   const legacy=(await firebaseDb.ref(localName[kind]).once('value')).val();
+   const initial={};for(const x of (Array.isArray(legacy)?legacy:[]))if(x?.id!=null)initial[key(x.id)]=x;
+   // Atomic migration marker survives deletion of the final record.
+   await firebaseDb.ref('dashboardV2').transaction(value=>{
+     const v=value||{};v.migrated=v.migrated||{};
+     if(v.migrated[kind]===true)return;
+     if(!v[nodeName[kind]]&&Object.keys(initial).length)v[nodeName[kind]]=initial;
+     v.migrated[kind]=true;return v;
+   });
    sync.active[kind]=true;
    root.on('value',snapshot=>{
       const raw=snapshot.val()||{};const rows=Object.values(raw).filter(x=>x&&typeof x==='object'&&x.id!=null);
-      // preserve locals if remote is unexpectedly empty while editing/offline
-      const prev=kind==='audit'?auditData:leaveData;
-      if(rows.length===0&&prev.length>0&&!sync.ready[kind]){
-        if(typeof window.dashboardWeekMarkDataReady==='function')window.dashboardWeekMarkDataReady(kind);
-        return;
-      }
       sync.snapshots[kind]=makeSnapshot(rows);sync.ready[kind]=true;
       // Nová V2 synchronizácia je aktívna: starý paralelný poslucháč
       // tej istej kolekcie už nesmie ďalej prijímať duplicitné aktualizácie.
@@ -11486,7 +11536,7 @@ document.addEventListener('keydown',e=>{
     schedule();
     // Weather geometry is also recalculated by dashboard routines.
     let prev='';
-    setInterval(()=>{const key=weather.offsetTop+':'+weather.offsetHeight;if(key!==prev){prev=key;schedule();}},1500);
+    if(!('ResizeObserver' in window))setInterval(()=>{const key=weather.offsetTop+':'+weather.offsetHeight;if(key!==prev){prev=key;schedule();}},1500);else new MutationObserver(schedule).observe(weather,{attributes:true,attributeFilter:['style','class']});
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
 })();
@@ -11552,7 +11602,7 @@ document.addEventListener('keydown',e=>{
      leave.setAttribute('aria-pressed',String(isLeave));
    }
    // Existujúce funkcie spracovania a uloženia zostávajú nezmenené.
-   add.addEventListener('click',()=>document.getElementById('weekQuickAudit')?.click());
+   add.addEventListener('click',()=>document.getElementById('weekQuickLeave')?.click());
    audit.addEventListener('click',()=>document.getElementById('weekQuickAudit')?.click());
    leave.addEventListener('click',()=>document.getElementById('weekQuickLeave')?.click());
    new MutationObserver(syncChoice).observe(editorTitle,{childList:true,characterData:true,subtree:true});
@@ -11742,5 +11792,217 @@ document.addEventListener('keydown',e=>{
   else boot();
 })();
 </script>
+<style id="smart-notice-style">
+#stage #shiftBox.smartReady .workdayGrid{visibility:hidden!important;pointer-events:none!important;}
+#stage #weekDashboard #smartNotice{position:relative;flex:1 1 0;min-width:0;height:77px;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);grid-template-rows:1fr 1fr;column-gap:12px;align-items:center;text-align:center;overflow:hidden;border:1px solid rgba(169,220,255,.4);border-radius:14px;background:linear-gradient(145deg,#21619b,#103d70);padding:4px 9px;cursor:pointer;z-index:5;transition:background .35s,border-color .35s;}
+#stage #weekDashboard #smartNotice[data-tone="warn"]{background:linear-gradient(145deg,#a76a20,#77501e);border-color:#ffcb80;}
+#stage #weekDashboard #smartNotice[data-tone="urgent"]{background:linear-gradient(145deg,#a63c42,#70272f);border-color:#ff9999;}
+#stage #weekDashboard #smartNotice[data-tone="free"]{background:linear-gradient(145deg,#237b68,#14574e);border-color:#80d7b8;}
+#stage #weekDashboard #smartNotice > div{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.05;color:white!important;}
+#smartNoticeTitle{font-size:22px;font-weight:750;}
+#smartNoticeValue{font-size:43px;font-weight:850;font-variant-numeric:tabular-nums;}
+#smartNoticeDetail{font-size:15px;font-weight:550;opacity:.9;}
+#stage #weekDashboard #smartNotice.smartEnter{animation:smartNoticeIn .35s ease-out!important;}
+@keyframes smartNoticeIn{from{opacity:.45;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+@media(prefers-reduced-motion:reduce){#stage #weekDashboard #smartNotice.smartEnter{animation:none!important;}}
+
+#stage #weekDashboard #smartNoticeTitle{grid-column:1;grid-row:1;text-align:left;align-self:end;}
+#stage #weekDashboard #smartNoticeDetail{grid-column:1;grid-row:2;text-align:left;align-self:start;}
+#stage #weekDashboard #smartNoticeValue{grid-column:2;grid-row:1 / 3;text-align:center;}
+#stage #shiftBox #weekQmeTimeline{position:absolute!important;inset:5px 9px!important;display:flex!important;align-items:center!important;justify-content:center!important;z-index:6;min-width:0;}
+#stage #shiftBox .qmeTimelineTrackWrap{position:relative;width:100%;min-width:0;display:flex;flex-direction:column;gap:9px;align-items:center;}
+#stage #shiftBox #qmeAxisDate{display:none!important;}
+#stage #shiftBox #meetingRoomIndicator{display:block!important;position:static!important;transform:none!important;max-width:100%;box-sizing:border-box;padding:5px 10px;border:1px solid #80b4df;border-radius:8px;background:#48627d;font-size:21px!important;font-weight:800;line-height:1.15;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+#stage #shiftBox #meetingRoomIndicator.free{background:#197c59;border-color:#61d5a0;}
+#stage #shiftBox #meetingRoomIndicator.busy{background:#a23d42;border-color:#ff8989;}
+#stage #shiftBox .qmeTimelineTrack{position:relative;width:100%;height:38px;box-sizing:border-box;border-radius:4px;background:linear-gradient(#299c6a,#0f754f);border:1px solid #80cbaa;overflow:visible;}
+#stage #shiftBox .qmeUnknown .qmeTimelineTrack{background:repeating-linear-gradient(135deg,#344f65 0 7px,#415d72 7px 14px);}
+#stage #shiftBox .qmeTimelineBusyLayer{position:absolute;inset:0;z-index:2;}
+#stage #shiftBox .qmeTimelineBusy{position:absolute;top:0;bottom:0;background:linear-gradient(#e35b5b,#b62b2b);border-radius:3px;cursor:help;}
+#stage #shiftBox .qmeTimelineTicks{position:absolute;inset:0;display:block;pointer-events:none;z-index:5;}
+#stage #shiftBox .qmeTimelineTicks span{position:absolute;top:50%;transform:translate(-50%,-50%);font-size:18px!important;font-weight:850;text-shadow:0 1px 3px #123750;line-height:1;}
+#stage #shiftBox .qmeTimelineTicks span:first-child{transform:translate(0,-50%);left:2px!important;}
+#stage #shiftBox .qmeTimelineTicks span:last-child{transform:translate(-100%,-50%);left:calc(100% - 2px)!important;}
+#stage #shiftBox .qmeTimelineNow{position:absolute;top:-3px;bottom:-3px;width:3px;transform:translateX(-50%);background:white;box-shadow:0 0 5px white;z-index:7;pointer-events:none;}
+#stage #shiftBox .qmeTimelineNowDot{position:absolute;top:-5px;width:9px;height:9px;border-radius:50%;transform:translateX(-50%);background:white;z-index:8;pointer-events:none;}
+#stage #shiftBox .qmeTimelineTooltip{position:absolute;top:100%;left:50%;transform:translateX(-50%);max-width:95%;width:max-content;background:#062945;border:1px solid #69b7ef;border-radius:7px;padding:5px 8px;font-size:14px;z-index:20;pointer-events:none;}
+#stage #shiftBox{overflow:visible!important;}
+@media(max-width:900px){#stage #weekDashboard #smartNotice{height:72px;}#stage #shiftBox #meetingRoomIndicator{font-size:15px!important;}#stage #shiftBox .qmeTimelineTicks span{font-size:14px!important;}}
+</style>
+<script id="dashboard-smart-notices">
+(function(){
+'use strict';
+const fmt=new Intl.DateTimeFormat('sk-SK',{timeZone:'Europe/Bratislava',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const dayFmt=new Intl.DateTimeFormat('sk-SK',{timeZone:'Europe/Bratislava',day:'numeric',month:'numeric',weekday:'short'});
+const wallDay=d=>`${d.getDate()}.${d.getMonth()+1}.`;
+const countdown=ms=>{const n=Math.max(0,Math.ceil(ms/1000));return [Math.floor(n/3600),Math.floor(n/60)%60,n%60].map(v=>String(v).padStart(2,'0')).join(':');};
+let current='', switched=0, calendar=[], calendarAt=0, panel=null;
+function collect(real){
+ const n=dashboardSkNow(real), out=[];
+ const add=(id,title,value,detail,tone='normal',priority=0)=>out.push({id,title,value,detail,tone,priority});
+ const at=(h,m=0)=>{const d=new Date(n);d.setHours(h,m,0,0);return d;};
+ const clock=d=>`${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+ const start=at(7), end=at(15), lunch=at(10,30), lunchEnd=at(11,30), work=dashboardIsWorkingDay(n);
+ const timed=(id,title,target,detail,threshold=15)=>{const ms=target-n;add(id,title,countdown(ms),detail,ms<=threshold*60000?'warn':'normal',ms<=threshold*60000?1:0);};
+ if(work&&n>=start&&n<end){
+  timed('shift','🏁 Koniec zmeny',end,'Dnes o 15:00');
+  if(n<lunch)timed('lunch','🍴 Čas do obeda',lunch,'Obed o 10:30');
+  else if(n<lunchEnd)timed('lunchEnd','🍴 Koniec obeda',lunchEnd,'Prestávka do 11:30');
+ }else{const next=nextWeekdayTime(n,7,0);timed('nextShift','☀ Začiatok zmeny',next,wallDay(next)+' o '+clock(next));}
+ const meet=window.dashboardSmartMeetingSnapshot?.();
+ if(meet?.fresh){
+  const events=meet.events.filter(e=>e.koniec>real), live=events.filter(e=>e.zaciatok<=real), next=events.find(e=>e.zaciatok>real);
+  if(live.length){const e=live[0], ms=e.koniec-real;add('live','📅 Koniec porady',countdown(ms),e.nazov+' · '+fmt.format(e.koniec),ms<=300000?'urgent':'normal',ms<=300000?3:1);}
+  else if(next){const ms=next.zaciatok-real;add('nextMeeting','🔔 Začiatok porady',countdown(ms),next.nazov+' · '+dayFmt.format(next.zaciatok)+' '+fmt.format(next.zaciatok),ms<=900000?'warn':'normal',ms<=900000?2:0);add('free','Q_ME je voľná',countdown(ms),'Do '+fmt.format(next.zaciatok)+' · '+dayFmt.format(next.zaciatok),'free');}
+  else add('free','Q_ME je voľná','Bez rezervácie','V dostupnom rozpise','free');
+ }
+ if(Date.now()-calendarAt>15000){calendar=window.dashboardSmartCalendarSnapshot?.()||[];calendarAt=Date.now();}
+ const midnight=at(0), tomorrow=new Date(midnight);tomorrow.setDate(tomorrow.getDate()+1);const after=new Date(tomorrow);after.setDate(after.getDate()+1);
+ for(const type of ['audit','leave','birthday','nameday']){
+  const e=calendar.find(e=>e.type===type&&(type==='holiday'||e.show<after)&&(type!=='birthday'&&type!=='nameday'||e.show<tomorrow));if(!e)continue;
+  const today=e.show<tomorrow, label={audit:'📋 Audit',leave:'👥 Neprítomnosť',birthday:'🎂 Narodeniny',nameday:'🎉 Meniny',holiday:'🎄 Najbližší sviatok'}[type];
+  add(type,label,e.title,today?'Dnes':e.show<after?'Zajtra':wallDay(e.show),type==='audit'?'warn':'normal',type==='audit'?1:0);
+ }
+ // Additional notices: only verified schedule coverage, no invented audit time.
+ const daysUntil=d=>Math.round((Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())-Date.UTC(n.getFullYear(),n.getMonth(),n.getDate()))/86400000);
+ const dayCount=k=>k===0?'Dnes':k===1?'1 deň':k>=2&&k<=4?k+' dni':k+' dní';
+ const auditNext=calendar.find(e=>e.type==='audit');
+ if(auditNext&&auditNext.show>=tomorrow){add('auditNext','📋 Najbližší audit',dayCount(daysUntil(auditNext.show)),auditNext.title+' · '+wallDay(auditNext.show),'normal');}
+ // One holiday countdown, using the existing work-free calendar.
+ const nextHoliday=calendar.find(e=>e.type==='holiday'&&daysUntil(e.show)>=0&&dashboardIsWorkHoliday(e.show));
+ if(nextHoliday) add('holiday','🎄 Najbližší sviatok',dayCount(daysUntil(nextHoliday.show)),nextHoliday.title+' · '+wallDay(nextHoliday.show));
+ // Weekend starts after Friday's regular shift (or earlier if Friday is off).
+ const friday=at(15);friday.setDate(friday.getDate()+((5-n.getDay()+7)%7));
+ const weekendStart=friday;
+ if(n.getDay()===0||n.getDay()===6||(n.getDay()===5&&n>=friday))add('weekend','🏖 Víkend','Už je tu','Pekný víkend!');
+ else {const ms=weekendStart-n, mins=Math.ceil(ms/60000), days=Math.floor(mins/1440), hours=Math.floor(mins%1440/60);add('weekend','🏖 Do víkendu',days?`${days} d ${hours} h`:countdown(ms),'Piatok o 15:00');}
+ // Reuse the forecast already loaded by the weather panel. No additional API calls.
+ const weather=window.dashboardWeatherLastGood, h=weather?.hourly;
+ const stamp=weather?.current?.time;
+ const wallDate=t=>typeof t==='string'?new Date(t):new Date(NaN);
+ const age=n-wallDate(stamp);
+ if(h?.time?.length&&Number.isFinite(age)&&age>=-3600000&&age<7200000){
+  const rainCodes=[51,53,55,56,57,61,63,65,66,67,80,81,82,95,96,99], stormCodes=[95,96,99];
+  const hours=h.time.map((t,i)=>({end:wallDate(t),code:h.weather_code?.[i],mm:h.precipitation?.[i],prob:h.precipitation_probability?.[i]})).filter(x=>x.end>n&&x.end<=tomorrow&&rainCodes.includes(x.code));
+  const storm=hours.find(x=>stormCodes.includes(x.code));
+  const rain=hours.find(x=>Number.isFinite(x.mm)&&x.mm>=0.1);
+  const mm=hours.reduce((sum,x)=>sum+(Number.isFinite(x.mm)?x.mm:0),0);
+  const amount=mm.toLocaleString('sk-SK',{minimumFractionDigits:1,maximumFractionDigits:1})+' mm';
+  const currentCode=weather.current?.weather_code;
+  const currentRain=rainCodes.includes(currentCode)&&((weather.current?.precipitation||0)>0||stormCodes.includes(currentCode));
+  const minute=weather.minutely_15;
+  const near=minute?.time?.map((t,i)=>({end:wallDate(t),mm:minute.precipitation?.[i]})).find(x=>x.end>n&&x.end<=tomorrow&&x.mm>=0.1);
+  const showWeather=(id,title,x,isNow,precise=false)=>{const start=new Date(x.end.getTime()-(precise?15:60)*60000);const mins=Math.max(0,Math.ceil((start-n)/60000));const detail=(isNow?'Práve teraz':mins===0?'Možné už teraz':`Približne o ${mins} min`)+(Number.isFinite(x.prob)?` · ${x.prob} %`:'');add(id,title,amount,detail+' · do polnoci',id==='storm'&&mins<=15?'warn':'normal',id==='storm'&&mins<=60?2:0);};
+  if(rain||currentRain){const x=near||rain||{end:n,prob:null};showWeather('rain','🌧 Dážď dnes',x,currentRain,!!near);}
+  if(storm||stormCodes.includes(currentCode)){showWeather('storm','⛈ Búrka – predpoveď',storm||{end:n},stormCodes.includes(currentCode));}
+  // Forecast-based advisories for today and tomorrow; not official warnings.
+  const future=h.time.map((t,i)=>({time:wallDate(t),temp:h.temperature_2m?.[i],gust:h.wind_gusts_10m?.[i],snow:h.snowfall?.[i],mm:h.precipitation?.[i],code:h.weather_code?.[i]})).filter(x=>x.time>=n&&x.time<after);
+  const num=(x,digits=0)=>x.toLocaleString('sk-SK',{maximumFractionDigits:digits});
+  const when=x=>(x.time<tomorrow?'Dnes':'Zajtra')+' o '+clock(x.time);
+  const frost=future.find(x=>Number.isFinite(x.temp)&&x.temp<=0);
+  if(frost){const low=future.filter(x=>Number.isFinite(x.temp)).reduce((a,b)=>a.temp<=b.temp?a:b,frost);add('frost','❄ Pozor na mráz',num(low.temp,1)+' °C',when(low)+' · predpoveď');}
+  const windy=future.filter(x=>Number.isFinite(x.gust)&&x.gust>=60).sort((a,b)=>b.gust-a.gust)[0];
+  if(windy)add('wind','💨 Silný vietor',num(windy.gust)+' km/h',when(windy)+' · nárazy','warn',windy.time-n<=3600000?2:0);
+  const snow=future.find(x=>Number.isFinite(x.snow)&&x.snow>=0.1);
+  if(snow){const limit=snow.time<tomorrow?tomorrow:after;const total=future.filter(x=>x.time>=snow.time&&x.time<limit).reduce((sum,x)=>sum+(Number.isFinite(x.snow)?x.snow:0),0);add('snow','🌨 Očakávané sneženie',num(total,1)+' cm',when(snow)+' · odhad');}
+  const ice=future.find(x=>[56,57,66,67].includes(x.code)||(Number.isFinite(x.temp)&&x.temp<=1&&((Number.isFinite(x.mm)&&x.mm>=0.1)||[71,73,75,77,85,86].includes(x.code))));
+  if(ice)add('ice','⚠ Riziko námrazy',Number.isFinite(ice.temp)?num(ice.temp,1)+' °C':'Pozor',when(ice)+' · možná klzkosť','warn',ice.time-n<=3600000?2:0);
+ }
+ return out.sort((a,b)=>b.priority-a.priority);
+}
+function fitNoticeText(){}
+function tick(force=false, real=new Date(Math.floor(Date.now()/1000)*1000)){
+ const box=document.getElementById('shiftBox'), host=document.querySelector('#weekDashboard .weekTitleRow'), timeline=document.getElementById('weekQmeTimeline');if(!box?.querySelector('.workdayGrid')||!host||!timeline)return;
+ if(timeline.parentNode!==box)box.append(timeline);box.classList.add('smartReady');
+ const list=collect(real);if(!list.length)return;
+ if(!panel||!panel.isConnected){panel=document.createElement('div');panel.id='smartNotice';panel.setAttribute('role','button');panel.tabIndex=0;panel.title='Kliknutím zobrazíte ďalšie upozornenie';for(const id of ['smartNoticeTitle','smartNoticeValue','smartNoticeDetail']){const el=document.createElement('div');el.id=id;panel.append(el);}host.prepend(panel);box.classList.add('smartReady');panel.addEventListener('click',()=>tick(true));panel.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();tick(true);}});}
+ const now=Date.now(), old=list.find(e=>e.id===current), urgent=list.find(e=>e.priority>=2);let item=old;
+ if(!old||(!force&&urgent&&urgent.priority>old.priority&&now-switched>2000)){item=urgent||list[0];}
+ else if(force||now-switched>=8000){const pool=urgent&&!force?list.filter(e=>e.priority>=2):list;const i=pool.findIndex(e=>e.id===current);item=pool[(i+1)%pool.length];switched=now;}
+ if(item.id!==current){current=item.id;switched=now;panel.classList.remove('smartEnter');void panel.offsetWidth;panel.classList.add('smartEnter');}
+ panel.dataset.tone=item.tone;
+ panel.dataset.notice=item.id;
+ [item.title,item.value,item.detail].forEach((value,i)=>{
+ const el=panel.children[i], max=[50,78,32][i];
+ const key=value+'|'+panel.clientWidth+'|'+panel.clientHeight;
+ if(el.dataset.fitKey===key)return;
+ el.textContent=value;el.dataset.fitKey=key;
+ const ctx=fitNoticeText.ctx||(fitNoticeText.ctx=document.createElement('canvas').getContext('2d'));
+ const style=getComputedStyle(el);
+ const width=el.clientWidth;
+ if(!width){delete el.dataset.fitKey;return;}
+ let size=max;
+ if(ctx){
+   ctx.font=`${style.fontWeight} ${max}px ${style.fontFamily}`;
+   const measured=ctx.measureText(value).width;
+   if(measured>0)size=Math.min(max,Math.floor(max*(width-12)/measured));
+ }
+ el.style.setProperty('font-size',Math.max(10,size)+'px','important');
+ });
+}
+// One shared whole-second timestamp for the header and smart notice.
+// Keep the other dashboard timers and layout untouched.
+let smartClockTimer;
+function safeTick(){
+ clearTimeout(smartClockTimer);
+ const real=new Date(Math.floor(Date.now()/1000)*1000);
+ try{updateTime(real);window.dashboardSmartClockActive=true;}catch(e){window.dashboardSmartClockActive=false;console.warn('Dashboard clock:',e);}
+ try{tick(false,real);}catch(e){console.warn('Smart notices:',e);}
+ finally{smartClockTimer=setTimeout(safeTick,Math.max(1,1000-Date.now()%1000));}
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)safeTick();});
+window.addEventListener('pageshow',safeTick);
+safeTick();
+})();
+</script>
+<style id="smart-notice-expanded">
+#stage #shiftBox #meetingRoomIndicator{display:none!important;}
+#stage #shiftBox #qmeFixedTitle{font-size:30px!important;font-weight:850;line-height:1.1;text-align:center;}
+#stage #weekDashboard .weekTitleRow{min-height:151px!important;}
+#stage #weekDashboard #smartNotice{height:150px!important;padding:12px 18px!important;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);}
+#stage #weekDashboard .weekTopBar{flex-shrink:0!important;}
+</style>
+<style id="smart-final-layout">
+#stage #clock-box #weekUnifiedAdd{position:absolute!important;top:10px!important;right:10px!important;z-index:20;display:flex!important;align-items:center;justify-content:center;width:44px;height:44px;border-radius:12px;border:1px solid rgba(150,212,255,.5);background:rgba(48,129,208,.67);color:white;font:800 30px/1 sans-serif;cursor:pointer;}
+#stage #weekDashboard #smartNotice{width:100%!important;flex:1 1 100%!important;}
+#stage #shiftBox .qmeTimelineTrack{height:55px!important;}
+#stage #shiftBox .qmeTimelineTrackWrap{gap:5px!important;}
+#stage #shiftBox #qmeFixedTitle{font-size:25px!important;}
+</style>
+<style id="smart-notice-full-width">
+#stage #weekDashboard .weekAddMenuAnchor{display:none!important;}
+#stage #weekDashboard .weekTitleRow{gap:0!important;padding:0!important;box-sizing:border-box!important;max-width:100%!important;}
+#stage #weekDashboard #smartNotice{width:100%!important;max-width:100%!important;flex:1 1 100%!important;margin:0!important;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr) minmax(0,1fr)!important;column-gap:18px!important;padding:10px 18px!important;}
+#stage #weekDashboard #smartNotice > div{max-width:100%;min-height:0;line-height:1.12;}
+#stage #weekDashboard #smartNoticeTitle{align-self:stretch;justify-self:stretch;display:block;box-sizing:border-box;width:100%;height:100%;align-content:end;font-weight:800;}
+#stage #weekDashboard #smartNoticeDetail{align-self:stretch;justify-self:stretch;display:block;box-sizing:border-box;width:100%;height:100%;align-content:start;}
+#stage #weekDashboard #smartNoticeValue{align-self:stretch;display:flex;align-items:center;justify-content:center;}
+</style>
+<style id="smart-notice-heading-fix">
+#stage #weekDashboard #smartNotice{grid-template-rows:68px 58px!important;grid-template-columns:minmax(0,1.18fr) minmax(0,1fr)!important;}
+#stage #weekDashboard #smartNoticeTitle,#stage #weekDashboard #smartNoticeDetail{display:flex!important;justify-content:flex-start!important;min-width:0!important;min-height:0!important;height:auto!important;width:100%!important;line-height:1.12!important;}
+#stage #weekDashboard #smartNoticeTitle{align-self:stretch!important;align-items:flex-end!important;font-weight:850!important;}
+#stage #weekDashboard #smartNoticeDetail{align-self:stretch!important;align-items:flex-start!important;}
+#stage #weekDashboard #smartNoticeValue{line-height:1.12!important;}
+</style>
+<style id="smart-notice-color-accent">
+#stage #weekDashboard #smartNotice{--notice-accent:#80d8ff; background:linear-gradient(115deg,#235d83,#193f64 55%,#172f53)!important;border:1px solid var(--notice-accent)!important;box-shadow:inset 5px 0 0 var(--notice-accent),inset 0 1px 0 rgba(255,255,255,.16),0 3px 12px rgba(0,0,0,.16)!important;}
+#stage #weekDashboard #smartNotice[data-notice="live"],#stage #weekDashboard #smartNotice[data-notice="nextMeeting"]{--notice-accent:#c4b5fd;background:linear-gradient(115deg,#51477d,#32365e)!important;}
+#stage #weekDashboard #smartNotice[data-notice="birthday"],#stage #weekDashboard #smartNotice[data-notice="nameday"],#stage #weekDashboard #smartNotice[data-notice="holiday"]{--notice-accent:#f5b9dc;background:linear-gradient(115deg,#6b456a,#43345b)!important;}
+#stage #weekDashboard #smartNotice[data-notice="leave"]{--notice-accent:#a5c9ef;background:linear-gradient(115deg,#3d5776,#263d59)!important;}
+#stage #weekDashboard #smartNotice[data-notice="rain"]{--notice-accent:#9adfff;background:linear-gradient(115deg,#235774,#243e63)!important;}
+#stage #weekDashboard #smartNotice[data-notice="storm"]{--notice-accent:#e0c6ff;background:linear-gradient(115deg,#57406e,#322d53)!important;}
+#stage #weekDashboard #smartNotice[data-notice="weekend"]{--notice-accent:#a9f2b7;background:linear-gradient(115deg,#326947,#214a48)!important;}
+#stage #weekDashboard #smartNotice:is([data-notice="frost"],[data-notice="snow"],[data-notice="ice"]){--notice-accent:#b9e8ff;background:linear-gradient(115deg,#345779,#233c62)!important;}
+#stage #weekDashboard #smartNotice[data-notice="wind"]{--notice-accent:#c1d4e9;background:linear-gradient(115deg,#3d4b60,#263649)!important;}
+#stage #weekDashboard #smartNotice:is([data-notice="christmas"],[data-notice="longWeekend"]){--notice-accent:#a9f2b7;background:linear-gradient(115deg,#326947,#214a48)!important;}
+#stage #weekDashboard #smartNotice[data-notice="newYear"]{--notice-accent:#d5c0ff;background:linear-gradient(115deg,#594274,#332d56)!important;}
+#stage #weekDashboard #smartNotice[data-notice="auditNext"]{--notice-accent:#ffd08a;background:linear-gradient(115deg,#72502b,#453a34)!important;}
+#stage #weekDashboard #smartNotice[data-tone="free"]{--notice-accent:#8ce5bf;background:linear-gradient(115deg,#226b5c,#17473f)!important;}
+#stage #weekDashboard #smartNotice[data-tone="warn"]{--notice-accent:#ffd08a;background:linear-gradient(115deg,#896024,#573b24)!important;}
+#stage #weekDashboard #smartNotice[data-tone="urgent"]{--notice-accent:#ffabab;background:linear-gradient(115deg,#963b48,#632737)!important;}
+#stage #weekDashboard #smartNotice #smartNoticeTitle{color:var(--notice-accent)!important;}
+#stage #weekDashboard #smartNotice #smartNoticeValue{color:#fff!important;}
+</style>
 </body>
 </html>
