@@ -506,7 +506,7 @@ body::after{
 #radioRotate, #radioSchedule{ accent-color: var(--accent-blue); }
 #radioWebsite{ color:#d7e7ff !important; }
 #apiStatusIndicator{
-    background: linear-gradient(145deg, rgba(255,255,255,0.38), rgba(255,255,255,0.14)) !important;
+    background: #ffbf47 !important;
     border:1px solid rgba(255,255,255,0.26) !important;
     box-shadow: inset 0 1px 0 rgba(255,255,255,0.28), 0 8px 20px rgba(0,0,0,0.25) !important;
     backdrop-filter: blur(18px) saturate(120%);
@@ -6751,6 +6751,7 @@ const apiStatus = {
   firebase: null,
   firebaseQme: null,
   appsScript: null,
+  fuel: null,
   radio: null,
   news: null
 };
@@ -7411,10 +7412,10 @@ function updateApiStatusIndicator(){
   const failures=values.filter(v=>v===false).length;
   const unknown=values.filter(v=>v==='unknown').length;
   const pending=values.filter(v=>v===null).length;
-  const color=failures?'#ff4d4d':(unknown?'#ffbf47':pending?'#888':'#4caf50');
+  const color=failures?'#ff4d4d':(unknown||pending?'#ffbf47':'#4caf50');
   const heading=failures?'Niektorá služba nefunguje':unknown?'Niektoré služby sa nepodarilo overiť':pending?'Kontrolujem služby…':'Všetky sledované služby sú OK';
-  el.style.background=color;
-  el.style.boxShadow='0 0 8px '+color;
+  el.style.setProperty('background',color,'important');
+  el.style.setProperty('box-shadow','0 0 9px '+color,'important');
   el.title=heading+' (klikni pre detail)';
   const names={
     weather:'Počasie Vráble (aktuálne + predpoveď)',
@@ -7423,6 +7424,7 @@ function updateApiStatusIndicator(){
     firebase:'Firebase – pripojenie',
     firebaseQme:'Firebase – údaje Q_ME',
     appsScript:'Apps Script – synchronizácia Q_ME',
+    fuel:'PHM – ceny Autohof / Firebase',
     news:'Správy Teraz.sk (RSS)',
     radio:'Online rádiá (spolu 10)'
   };
@@ -7440,11 +7442,17 @@ function updateApiStatusIndicator(){
     line.style.cssText='margin:4px 0;white-space:nowrap;';
     const symbol=document.createElement('span');
     symbol.textContent=mark+' ';
-    symbol.style.color=markColor;
+    symbol.style.setProperty('color',markColor,'important');
     symbol.style.fontWeight='bold';
     line.append(symbol,document.createTextNode(names[key]));
     panel.appendChild(line);
   });
+  if(window.vrableFuelHealthDetail){
+    const detail=document.createElement('div');
+    detail.style.cssText='margin:4px 0 8px;padding:5px 7px;border-left:2px solid rgba(255,255,255,.35);white-space:normal;max-width:340px;line-height:1.45;font-size:12px';
+    detail.textContent=window.vrableFuelHealthDetail;
+    panel.appendChild(detail);
+  }
   // Skutočná diagnostika automatického Apps Scriptu, nie odhad podľa porád.
   if(window.vrableQmeSyncDetail){
     const d=window.vrableQmeSyncDetail;
@@ -10588,14 +10596,16 @@ document.addEventListener('keydown',e=>{
     const when=new Date(meta.checkedAt);
     const age=Date.now()-when.getTime();
     const valid=Number.isFinite(age)&&age>=-60000;
-    const fresh=valid&&age<=15*60000; // Spúšťač beží každých 5 minút.
+    const fresh=valid&&age<=40*60000; // Spúšťač beží každých 30 minút.
     const status=String(meta.state||'unknown');
     const textTime=valid?when.toLocaleString('sk-SK',{timeZone:'Europe/Bratislava'}):'neznámy čas';
     if(status==='error')setApiStatus('appsScript',false);
-    else if(!fresh)setApiStatus('appsScript',false);
+    else if(!valid)setApiStatus('appsScript','unknown');
+    else if(age>60*60000)setApiStatus('appsScript',false);
+    else if(!fresh)setApiStatus('appsScript','unknown');
     else if(status==='ok')setApiStatus('appsScript',true);
     else setApiStatus('appsScript','unknown');
-    window.vrableQmeSyncDetail='Apps Script · '+textTime+' · '+(meta.message||status)+(!fresh?' · Posledná kontrola je staršia než 15 minút.':'');
+    window.vrableQmeSyncDetail='Apps Script · '+textTime+' · '+(meta.message||status)+(!valid?' · Neplatný čas kontroly.':age>60*60000?' · Posledná kontrola je staršia než 60 minút.':!fresh?' · Oneskorená kontrola (viac než 40 minút).':'');
     updateApiStatusIndicator();
   }
   setInterval(()=>{if(lastSyncMeta)updateSyncHealth();},60000);
@@ -10919,7 +10929,7 @@ document.addEventListener('keydown',e=>{
       const todayKey=localDateSk(now);
       const meetingRows=meetingIsFresh()?meetingEvents().filter(e=>e.koniec>now)
         .map(e=>({type:'meeting',title:e.nazov,start:e.zaciatok,end:e.koniec,show:e.zaciatok,meta:'Q_ME'})):[];
-      const maxRows=8;
+      const maxRows=6;
       const shownMeetings=meetingRows.slice(0,maxRows-(work.length?1:0));
       const visibleRows=[...shownMeetings,...work.slice(0,maxRows-shownMeetings.length)];
       list.classList.toggle('qmeDense',visibleRows.length>=7);
@@ -11837,6 +11847,70 @@ const dayFmt=new Intl.DateTimeFormat('sk-SK',{timeZone:'Europe/Bratislava',day:'
 const wallDay=d=>`${d.getDate()}.${d.getMonth()+1}.`;
 const countdown=ms=>{const n=Math.max(0,Math.ceil(ms/1000));return [Math.floor(n/3600),Math.floor(n/60)%60,n%60].map(v=>String(v).padStart(2,'0')).join(':');};
 let current='', switched=0, calendar=[], calendarAt=0, panel=null;
+// PHM: read-only feed maintained by a trusted external importer.
+let fuelRows=[], fuelLoaded=false, fuelError=false, fuelBusy=false;
+let fuelCheckedAt=0;
+const fuelDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Bratislava',year:'numeric',month:'2-digit',day:'2-digit'});
+function fuelHealth(state, detail){
+ window.vrableFuelHealthDetail=detail;
+ setApiStatus('fuel',state);
+}
+function evaluateFuelHealth(){
+ const now=Date.now(), real=new Date(now);
+ const picks=['petrol95','diesel'].map(k=>fuelSelection(real,k));
+ const when=ms=>new Date(ms).toLocaleString('sk-SK',{timeZone:'Europe/Bratislava'});
+ if(fuelError){fuelHealth(picks.some(Boolean)?'unknown':false,'PHM: čítanie Firebase zlyhalo. '+(picks.some(Boolean)?'Dostupné sú iba skôr načítané ceny.':'Živé ceny nedostupné.'));return;}
+ if(!fuelLoaded){fuelHealth(null,'PHM: čakám na údaje z Firebase.');return;}
+ if(!picks.some(Boolean)){fuelHealth(false,'PHM: žiadne platné živé ceny za posledných 48 h. Záložné ceny nie sú živé údaje.');return;}
+ const oldest=Math.min(...picks.filter(Boolean).map(r=>r.updatedAt));
+ const importer=Date.parse(fuelRows.find(r=>r?.name==='TAM Autohof Vráble')?.checkedAt);
+ const detail='PHM: kontrola Firebase '+when(fuelCheckedAt)+'; cena '+when(oldest)+'. '+(Number.isFinite(importer)?'Import '+when(importer)+'.':'Čas posledného importu nie je dostupný.');
+ if(Number.isFinite(importer)&&now-importer>60*60000){fuelHealth(false,detail+' Import je starší než 60 minút.');return;}
+ if(picks.some(r=>!r)||now-oldest>86400000||!Number.isFinite(importer)||now-importer>40*60000||importer>now+300000){fuelHealth('unknown',detail+(Number.isFinite(importer)&&now-importer>40*60000?' Oneskorený import (viac než 40 minút).':''));return;}
+ fuelHealth(true,detail);
+}
+async function refreshFuel(){
+ if(fuelBusy)return;
+ if(!firebaseDb){fuelError=true;evaluateFuelHealth();return;}
+ if(typeof firebase!=='undefined'&&firebase.apps.length&&!firebase.auth().currentUser){fuelHealth(null,'PHM: čakám na prihlásenie do Firebase.');return;}
+ fuelBusy=true;
+ let timeout;
+ try{
+  const snap=await Promise.race([firebaseDb.ref('dashboardFuelPrices').once('value'),new Promise((_,reject)=>{timeout=setTimeout(()=>reject(new Error('PHM timeout')),15000);})]);
+  const data=snap.val();fuelRows=Object.values(data?.stations||{});fuelLoaded=true;fuelError=false;fuelCheckedAt=Date.now();
+ }catch(e){fuelError=true;console.warn('PHM feed:',e);}
+ finally{clearTimeout(timeout);fuelBusy=false;evaluateFuelHealth();}
+}
+refreshFuel();setInterval(refreshFuel,60000);setInterval(evaluateFuelHealth,60000);
+if(typeof firebase!=='undefined'&&firebase.apps.length)firebase.auth().onAuthStateChanged(u=>{if(u)refreshFuel();else{fuelRows=[];fuelLoaded=false;fuelError=false;fuelHealth(null,'PHM: čakám na prihlásenie do Firebase.');}});
+function fuelSelection(real,kind){
+ const now=real.getTime();
+ return fuelRows.filter(r=>r&&typeof r.name==='string'&&r.name.trim()&&typeof r.distanceKm==='number'&&r.distanceKm>=0&&r.distanceKm<=20).map(r=>({name:r.name,price:r[kind]?.price,updatedAt:Date.parse(r[kind]?.updatedAt),previous:r[kind]?.previous})).filter(r=>typeof r.price==='number'&&r.price>0&&Number.isFinite(r.price)&&Number.isFinite(r.updatedAt)&&r.updatedAt<=now&&now-r.updatedAt<=172800000).sort((a,b)=>a.price-b.price||b.updatedAt-a.updatedAt)[0];
+}
+function renderFuel(panel,real){
+ let wrap=panel.querySelector('.fuelNotice');
+ if(!wrap){wrap=document.createElement('section');wrap.className='fuelNotice';panel.append(wrap);}
+ wrap.hidden=false;
+ const yesterday=new Date(real);yesterday.setUTCDate(yesterday.getUTCDate()-1);
+ const yesterdayKey=fuelDate.format(yesterday);
+ const picks=['petrol95','diesel'].map((k,i)=>fuelSelection(real,k)||{name:'TAM Autohof Vráble',price:i?1.809:1.517,updatedAt:Date.parse('2026-12-01T19:04:00+01:00'),snapshot:true,previous:{price:(i?1.829:1.537),date:yesterdayKey}});
+ const key=JSON.stringify([picks,fuelLoaded,fuelError,yesterdayKey]);if(wrap.dataset.key===key)return;wrap.dataset.key=key;wrap.replaceChildren();
+ const el=(tag,cls,text,parent)=>{const x=document.createElement(tag);x.className=cls;x.textContent=text;parent.append(x);return x;};
+ const sameStation=picks.filter(Boolean).every(r=>r&&r.name===picks[0]?.name);
+ const header=el('div','fuelHeader','',wrap);
+ el('div','fuelHeaderTitle',sameStation&&picks[0]?.name?'⛽ PHM · '+picks[0].name:(picks.some(r=>r?.snapshot)?'⛽ PHM · posledné známe ceny':'⛽ Ceny PHM · Vráble + 20 km'),header);
+ const newestStamp=picks.filter(Boolean).map(r=>r.snapshot?'Autohof · 1.12.2026 19:04':'Aktualizované '+dayFmt.format(new Date(r.updatedAt))+' '+fmt.format(new Date(r.updatedAt))).sort().pop()||'';
+ el('div','fuelStampTop',newestStamp,header);
+ const grid=el('div','fuelGrid','',wrap);
+ const money=n=>n.toLocaleString('sk-SK',{minimumFractionDigits:3,maximumFractionDigits:3});
+ picks.forEach((r,i)=>{const cell=el('div','fuelCell','',grid);el('div','fuelLabel',i?'NAFTA':'BENZÍN 95',cell);el('div','fuelPrice',r?money(r.price)+' €/l':'—',cell);
+ el('div','fuelStation',r?((sameStation&&picks[0]?.name)?'':'Pumpa: '+r.name):(fuelError?'Zdroj nedostupný':fuelLoaded?'Bez čerstvej ceny':'Čakám na údaje'),cell);
+ let trend='Trend: —',tone='flat';const prev=r?.previous;
+ if(prev&&typeof prev.price==='number'&&prev.price>0&&prev.date===yesterdayKey){const d=Math.round((r.price-prev.price)*1000)/1000;tone=d>0?'up':d<0?'down':'flat';trend=(d>0?'▲ ':d<0?'▼ ':'▬ ')+(r.snapshot?'Východisková: ':'Včera: ')+money(prev.price)+' €/l';}
+ el('div','fuelTrend '+tone,trend,cell);
+ });
+}
+
 function collect(real){
  const n=dashboardSkNow(real), out=[];
  const add=(id,title,value,detail,tone='normal',priority=0)=>out.push({id,title,value,detail,tone,priority});
@@ -11908,6 +11982,7 @@ function collect(real){
   const ice=future.find(x=>[56,57,66,67].includes(x.code)||(Number.isFinite(x.temp)&&x.temp<=1&&((Number.isFinite(x.mm)&&x.mm>=0.1)||[71,73,75,77,85,86].includes(x.code))));
   if(ice)add('ice','⚠ Riziko námrazy',Number.isFinite(ice.temp)?num(ice.temp,1)+' °C':'Pozor',when(ice)+' · možná klzkosť','warn',ice.time-n<=3600000?2:0);
  }
+ add('fuel','⛽ Ceny PHM','','Vráble + 20 km','free');
  return out.sort((a,b)=>b.priority-a.priority);
 }
 function fitNoticeText(){}
@@ -11922,6 +11997,8 @@ function tick(force=false, real=new Date(Math.floor(Date.now()/1000)*1000)){
  if(item.id!==current){current=item.id;switched=now;panel.classList.remove('smartEnter');void panel.offsetWidth;panel.classList.add('smartEnter');}
  panel.dataset.tone=item.tone;
  panel.dataset.notice=item.id;
+ if(item.id==='fuel'){renderFuel(panel,real);return;}
+ const fuel=panel.querySelector('.fuelNotice');if(fuel)fuel.hidden=true;
  [item.title,item.value,item.detail].forEach((value,i)=>{
  const el=panel.children[i], max=[50,78,32][i];
  const key=value+'|'+panel.clientWidth+'|'+panel.clientHeight;
@@ -11965,8 +12042,11 @@ safeTick();
 <style id="smart-final-layout">
 #stage #clock-box #weekUnifiedAdd{position:absolute!important;top:10px!important;right:10px!important;z-index:20;display:flex!important;align-items:center;justify-content:center;width:44px;height:44px;border-radius:12px;border:1px solid rgba(150,212,255,.5);background:rgba(48,129,208,.67);color:white;font:800 30px/1 sans-serif;cursor:pointer;}
 #stage #weekDashboard #smartNotice{width:100%!important;flex:1 1 100%!important;}
-#stage #shiftBox .qmeTimelineTrack{height:55px!important;}
-#stage #shiftBox .qmeTimelineTrackWrap{gap:5px!important;}
+#stage #shiftBox .qmeTimelineTrack{height:78px!important;min-height:78px!important;}
+#stage #shiftBox .qmeTimelineTrackWrap{gap:4px!important;}
+#stage #shiftBox #weekQmeTimeline{inset:4px 5px!important;}
+#stage #shiftBox .qmeTimelineTicks span{font-size:20px!important;}
+@media(max-width:900px){#stage #shiftBox .qmeTimelineTicks span{font-size:14px!important;}#stage #shiftBox .qmeTimelineTrack{height:55px!important;min-height:55px!important;}}
 #stage #shiftBox #qmeFixedTitle{font-size:25px!important;}
 </style>
 <style id="smart-notice-full-width">
@@ -12003,6 +12083,34 @@ safeTick();
 #stage #weekDashboard #smartNotice[data-tone="urgent"]{--notice-accent:#ffabab;background:linear-gradient(115deg,#963b48,#632737)!important;}
 #stage #weekDashboard #smartNotice #smartNoticeTitle{color:var(--notice-accent)!important;}
 #stage #weekDashboard #smartNotice #smartNoticeValue{color:#fff!important;}
+</style>
+<style id="fuel-notice-layout">
+#stage #weekDashboard #smartNotice[data-notice="fuel"]{display:flex!important;align-items:stretch!important;padding:7px 16px!important;}
+#stage #weekDashboard #smartNotice[data-notice="fuel"] > :is(#smartNoticeTitle,#smartNoticeValue,#smartNoticeDetail){display:none!important;}
+#stage #weekDashboard #smartNotice .fuelNotice[hidden]{display:none!important;}
+#stage #weekDashboard #smartNotice .fuelNotice{width:100%;min-width:0;display:flex;flex-direction:column;gap:5px;overflow:hidden;}
+#stage #weekDashboard #smartNotice .fuelHeader{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;min-width:0;}
+#stage #weekDashboard #smartNotice .fuelHeaderTitle{font-size:31px;font-weight:850;color:#a6f2cf!important;line-height:1.05;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+#stage #weekDashboard #smartNotice .fuelStampTop{font-size:15px;color:#dbe7f5!important;white-space:nowrap;flex:0 0 auto;text-align:right;margin-top:3px;}
+#stage #weekDashboard #smartNotice .fuelGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;}
+#stage #weekDashboard #smartNotice .fuelCell{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto auto;align-items:center;gap:2px 10px;min-width:0;}
+#stage #weekDashboard #smartNotice .fuelLabel{font-size:24px;font-weight:800;line-height:1;grid-column:1;grid-row:1;}
+#stage #weekDashboard #smartNotice .fuelPrice{font-size:58px;font-weight:900;white-space:nowrap;grid-column:2;grid-row:1 / 3;line-height:1;letter-spacing:-1px;}
+#stage #weekDashboard #smartNotice .fuelStation{font-size:25px;font-weight:750;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;grid-column:1;grid-row:2;min-height:27px;}
+#stage #weekDashboard #smartNotice .fuelTrend{font-size:20px;grid-column:2;grid-row:3;white-space:nowrap;text-align:right;font-weight:700;}
+#stage #weekDashboard #smartNotice .fuelTrend.up{color:#ffabab!important;}
+#stage #weekDashboard #smartNotice .fuelTrend.down{color:#a9f2b7!important;}
+#stage #weekDashboard #smartNotice .fuelTrend.flat{color:#cbd5e1!important;}
+</style>
+<style id="fuel-large-readable">
+#stage #weekDashboard #smartNotice .fuelNotice{gap:6px;line-height:1.04;}
+#stage #weekDashboard #smartNotice .fuelGrid{gap:20px;flex:1;min-height:0;}
+#stage #weekDashboard #smartNotice .fuelCell{grid-template-columns:minmax(0,1fr) auto;grid-template-rows:31px 30px 24px;gap:2px 8px;align-content:center;}
+#stage #weekDashboard #smartNotice .fuelPrice{grid-row:1 / 3;grid-column:2;font-size:60px;line-height:0.94;letter-spacing:-1.2px;}
+#stage #weekDashboard #smartNotice .fuelLabel{grid-row:1;grid-column:1;font-size:26px;line-height:1;}
+#stage #weekDashboard #smartNotice .fuelStation{grid-row:2;grid-column:1;font-size:24px;line-height:1.04;}
+#stage #weekDashboard #smartNotice .fuelTrend{grid-row:3;grid-column:2;font-size:19px;overflow:hidden;text-overflow:ellipsis;}
+#stage #weekDashboard #smartNotice .fuelStampTop{font-size:14px;}
 </style>
 </body>
 </html>
