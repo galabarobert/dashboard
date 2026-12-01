@@ -11932,11 +11932,16 @@ function collect(real){
  }
  if(Date.now()-calendarAt>15000){calendar=window.dashboardSmartCalendarSnapshot?.()||[];calendarAt=Date.now();}
  const midnight=at(0), tomorrow=new Date(midnight);tomorrow.setDate(tomorrow.getDate()+1);const after=new Date(tomorrow);after.setDate(after.getDate()+1);
- for(const type of ['audit','leave','birthday','nameday']){
+ for(const type of ['audit','leave']){
   const e=calendar.find(e=>e.type===type&&(type==='holiday'||e.show<after)&&(type!=='birthday'&&type!=='nameday'||e.show<tomorrow));if(!e)continue;
   const today=e.show<tomorrow, label={audit:'📋 Audit',leave:'👥 Neprítomnosť',birthday:'🎂 Narodeniny',nameday:'🎉 Meniny',holiday:'🎄 Najbližší sviatok'}[type];
   add(type,label,e.title,today?'Dnes':e.show<after?'Zajtra':wallDay(e.show),type==='audit'?'warn':'normal',type==='audit'?1:0);
  }
+ const celebrationNames=type=>[...new Set(calendar.filter(e=>e.type===type&&e.show>=midnight&&e.show<tomorrow).map(e=>String(e.title||'').trim()).filter(Boolean))].join(', ');
+ const birthdayNames=celebrationNames('birthday'), namedayNames=celebrationNames('nameday');
+ if(birthdayNames&&namedayNames) add('birthday','🎂 Narodeniny a meniny',birthdayNames,'🎉 Meniny: '+namedayNames);
+ else if(birthdayNames) add('birthday','🎂 Narodeniny',birthdayNames,'Dnes');
+ else if(namedayNames) add('nameday','🎉 Meniny',namedayNames,'Dnes');
  // Additional notices: only verified schedule coverage, no invented audit time.
  const daysUntil=d=>Math.round((Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())-Date.UTC(n.getFullYear(),n.getMonth(),n.getDate()))/86400000);
  const dayCount=k=>k===0?'Dnes':k===1?'1 deň':k>=2&&k<=4?k+' dni':k+' dní';
