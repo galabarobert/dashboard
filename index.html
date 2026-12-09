@@ -10762,12 +10762,9 @@ document.addEventListener('keydown',e=>{
     }
     return '<span class="workKindLine">'+escapeText(value)+'</span>';
   }
-  // Jednotná typografia pre porady, audity a neprítomnosti.
-  // Všetky riadky majú v rovnakom stĺpci ROVNAKÚ veľkosť písma.
-  // Rozmer sa odvodí od dostupnej výšky riadku, dĺžky všetkých názvov
-  // a reálnej šírky buniek (nie od jednej náhodnej položky).
+  // Rovnaký výškový limit pre riadky, ale šírka sa meria pre každú bunku zvlášť.
   function fitWorkRows(holder){
-    if(!holder || !holder.isConnected || window.innerWidth<=900)return;
+    if(!holder || !holder.isConnected || window.innerWidth<=900 || !holder.clientWidth || !holder.clientHeight)return;
     const rows=Array.from(holder.querySelectorAll('.weekEventRow'));
     if(!rows.length)return;
     const ctx=fitWorkRows.ctx||(fitWorkRows.ctx=document.createElement('canvas').getContext('2d'));
@@ -10776,41 +10773,45 @@ document.addEventListener('keydown',e=>{
       const css=getComputedStyle(row);
       return row.clientHeight-(parseFloat(css.paddingTop)||0)-(parseFloat(css.paddingBottom)||0);
     }));
-    // Rezerva pre diakritiku a reálny line-height, bez dotyku so susednými riadkami.
+    if(rowHeight<=0)return;
     const cap=Math.max(16,Math.floor((rowHeight-5)/1.09));
     const specs=[
-      {selector:'.weekDay', max:Math.min(35,cap),min:15},
+      {selector:'.weekDay',max:Math.min(35,cap),min:15},
       {selector:'.weekEventText',max:Math.min(46,cap),min:17},
       {selector:'.weekKind',max:Math.min(34,cap),min:15},
       {selector:'.weekWhen',max:Math.min(34,cap),min:15}
     ];
     for(const spec of specs){
-      const cells=rows.map(row=>row.querySelector(spec.selector)).filter(Boolean);
-      const fits=size=>cells.every(cell=>{
+      for(const row of rows){
+        const cell=row.querySelector(spec.selector);
+        if(!cell || !cell.clientWidth)continue;
         const css=getComputedStyle(cell);
         const available=cell.clientWidth-(parseFloat(css.paddingLeft)||0)-(parseFloat(css.paddingRight)||0)-5;
-        if(available<5)return false;
-        const labels=cell.classList.contains('weekKind')
-          ? (Array.from(cell.querySelectorAll('.workKindLine')).map(el=>el.textContent.trim()))
-          : [cell.textContent.trim()];
-        if(!labels.length)labels.push(cell.textContent.trim());
+        if(available<5)continue;
+        const lines=Array.from(cell.querySelectorAll('.workKindLine'));
+        const labels=lines.length?lines:[cell];
         const weight=css.fontWeight||'700',family=css.fontFamily||'Arial, sans-serif';
         const spacing=parseFloat(css.letterSpacing)||0;
-        ctx.font=weight+' '+size+'px '+family;
-        return labels.every(label=>ctx.measureText(label).width+Math.max(0,label.length-1)*spacing<=available);
-      });
-      // Hľadáme spoločné najväčšie písmo v krokoch po 0,5 px.
-      let font=spec.max;
-      while(font>spec.min && !fits(font))font-=0.5;
-      font=Math.max(spec.min,font);
-      cells.forEach(cell=>{
+        const heightLimit=lines.length>1?Math.floor((rowHeight-5)/(lines.length*1.03)):cap;
+        const max=Math.min(spec.max,heightLimit);
+        const min=Math.min(spec.min,max);
+        const fits=size=>{
+          ctx.font=weight+' '+size+'px '+family;
+          return labels.every(el=>{
+            const label=el.textContent.trim();
+            return ctx.measureText(label).width+Math.max(0,label.length-1)*spacing<=available;
+          });
+        };
+        let font=max;
+        while(font>min && !fits(font))font-=0.5;
+        font=Math.max(min,font);
         if(Math.abs((parseFloat(cell.style.fontSize)||0)-font)>0.1)
           cell.style.setProperty('font-size',font+'px','important');
-        if(spec.selector==='.weekKind')cell.querySelectorAll('.workKindLine').forEach(label=>{
+        lines.forEach(label=>{
           if(Math.abs((parseFloat(label.style.fontSize)||0)-font)>0.1)
             label.style.setProperty('font-size',font+'px','important');
         });
-      });
+      }
     }
   }
   function renderCelebrations(items,today,now=new Date()){
@@ -10978,10 +10979,12 @@ document.addEventListener('keydown',e=>{
       const stable=Boolean(html) && list.dataset.renderStructure===structure &&
         currentCountdowns.length===liveCountdowns.length;
       if(stable){
+        let countdownChanged=false;
         currentCountdowns.forEach((el,i)=>{
           const value=liveCountdowns[i];
-          if(el.textContent!==value)el.textContent=value;
+          if(el.textContent!==value){el.textContent=value;countdownChanged=true;}
         });
+        if(countdownChanged)requestAnimationFrame(()=>fitWorkRows(list));
       }else{
         const scroll=list.scrollTop;
         list.innerHTML=html||'<div class="weekEmpty">Žiadne nadchádzajúce udalosti.</div>';
@@ -11102,6 +11105,7 @@ document.addEventListener('keydown',e=>{
   // Funkcia render() je teraz idempotentná: bežný 15s interval neprepisuje DOM.
   setInterval(render,15000);
   window.addEventListener('resize',()=>requestAnimationFrame(()=>fitWorkRows(list)),{passive:true});
+  if(document.fonts)document.fonts.ready.then(()=>requestAnimationFrame(()=>fitWorkRows(list))); 
   if(window.ResizeObserver){
     let scheduled=false;
     new ResizeObserver(()=>{
@@ -11690,7 +11694,7 @@ document.addEventListener('keydown',e=>{
   const ctx=document.createElement('canvas').getContext('2d');
   if(!ctx)return;
   const rules=[
-    // Agenda has one shared, column-wise font fit (fitWorkRows below).
+    // Agenda uses independent cell fitting in fitWorkRows.
     ['#weekDashboard .qmeGroupHeading',21,14,'self',.95],
     ['#weekDashboard #qmeAxisDate',22,13,'self',.95],
     
@@ -11932,11 +11936,13 @@ function collect(real){
  }
  if(Date.now()-calendarAt>15000){calendar=window.dashboardSmartCalendarSnapshot?.()||[];calendarAt=Date.now();}
  const midnight=at(0), tomorrow=new Date(midnight);tomorrow.setDate(tomorrow.getDate()+1);const after=new Date(tomorrow);after.setDate(after.getDate()+1);
- for(const type of ['audit','leave']){
-  const e=calendar.find(e=>e.type===type&&(type==='holiday'||e.show<after)&&(type!=='birthday'&&type!=='nameday'||e.show<tomorrow));if(!e)continue;
-  const today=e.show<tomorrow, label={audit:'📋 Audit',leave:'👥 Neprítomnosť',birthday:'🎂 Narodeniny',nameday:'🎉 Meniny',holiday:'🎄 Najbližší sviatok'}[type];
-  add(type,label,e.title,today?'Dnes':e.show<after?'Zajtra':wallDay(e.show),type==='audit'?'warn':'normal',type==='audit'?1:0);
- }
+ const audit=calendar.find(e=>e.type==='audit'&&e.show<after);
+ if(audit) add('audit','📋 Audit',audit.title,audit.show<tomorrow?'Dnes':'Zajtra','warn',1);
+ // Include all people absent on the selected day, including multi-day absences.
+ const leaveNames=(from,to)=>[...new Set(calendar.filter(e=>e.type==='leave'&&e.start<to&&e.end>=from).flatMap(e=>String(e.title||'').split(/\s*,\s*|\s+a\s+/i)).map(name=>name.trim()).filter(Boolean))].join(', ');
+ const leaveToday=leaveNames(midnight,tomorrow), leaveTomorrow=leaveNames(tomorrow,after);
+ if(leaveToday) add('leave','👥 Neprítomnosť',leaveToday,'Dnes');
+ else if(leaveTomorrow) add('leave','👥 Neprítomnosť',leaveTomorrow,'Zajtra');
  const celebrationNames=type=>[...new Set(calendar.filter(e=>e.type===type&&e.show>=midnight&&e.show<tomorrow).map(e=>String(e.title||'').trim()).filter(Boolean))].join(', ');
  const birthdayNames=celebrationNames('birthday'), namedayNames=celebrationNames('nameday');
  if(birthdayNames&&namedayNames) add('birthday','🎂 Narodeniny a meniny',birthdayNames,'🎉 Meniny: '+namedayNames);
