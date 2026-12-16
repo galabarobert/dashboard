@@ -12378,5 +12378,77 @@ body::after{display:none!important;content:none!important;}
 <style id="qme-diagonal-only">
 #stage :is(#weekDashboard,#clock-box,#shiftBox,#world,#celebrationsDashboard,#radioPanel,#historicalEvents,#vrableWeatherUnifiedFrame,#apiStatusPanel)::after,#stage #weekDashboard #smartNotice::after{animation:none!important;opacity:0!important;}
 </style>
+<style id="mobile-layout-dec26">
+/* Mobilné usporiadanie (dec 2026): bloky pod sebou v logickom poradí,
+   čitateľnejšie písmo, bez prekrývania a horizontálneho posunu.
+   Platí len do 900 px, desktop/TV vzhľad sa nemení. */
+@media(max-width:900px){
+  html,body{overflow-x:clip!important;max-width:100%!important;}
+  #stage{gap:14px!important;padding:calc(env(safe-area-inset-top) + 14px) 12px calc(env(safe-area-inset-bottom) + 30px)!important;}
+  #stage>*{min-width:0!important;max-width:100%!important;box-sizing:border-box!important;}
+  /* Poradie: miesto, hodiny/dátum, rýchle tlačidlá, počasie, zmena,
+     audity/neprítomnosť, meniny, svet, rádio, správy */
+  #stage #location{order:1!important;font-size:clamp(34px,9.5vw,44px)!important;}
+  #stage #clock-box{order:2!important;}
+  #stage #time{font-size:clamp(58px,16.5vw,76px)!important;}
+  #stage #dateWeek{font-size:16px!important;line-height:1.4!important;}
+  #stage #dashboardQuickBar{order:3!important;}
+  #stage #dashboardQuickBar button{min-height:40px!important;font-size:14px!important;padding:8px 11px!important;}
+  #stage #forecast3days{order:4!important;}
+  #stage #shiftBox{order:5!important;}
+  #stage #weekDashboard{order:6!important;}
+  #stage #celebrationsDashboard{order:7!important;}
+  #stage #world{order:8!important;}
+  #stage #radioPanel{order:9!important;}
+  #stage #historicalEvents{order:10!important;}
+  /* Počasie: väčšie detaily, karty dní bez pevnej výšky */
+  #stage #forecast3days .weatherTodayDetails{font-size:13.5px!important;gap:8px!important;}
+  #stage #forecast3days .weatherFeels{font-size:13px!important;}
+  #stage #forecast3days .weatherDayCard{min-height:0!important;padding:10px 4px!important;}
+  #stage #forecast3days .weatherDayName{font-size:13px!important;}
+  #stage #forecast3days .weatherDayTemp{font-size:19px!important;}
+  #stage #forecast3days .weatherDayRain,#stage #forecast3days .weatherDayMm,#stage #forecast3days .weatherDayWind{font-size:12.5px!important;white-space:normal!important;}
+  #stage #forecast3days .rainTwoHours .rainLabel{font-size:13.5px!important;}
+  #stage #forecast3days .rainTwoHours .rainAmount{font-size:13.5px!important;}
+  /* Zmena/práca */
+  #stage #shiftBox .workCard .workValue{font-size:16px!important;white-space:normal!important;overflow:visible!important;text-overflow:clip!important;}
+  #stage #shiftBox .workHint{font-size:13px!important;}
+  /* Audity a neprítomnosť: čitateľné riadky, zoznam sa roluje vnútri panelu */
+  #stage #weekDashboard .weekTitle{font-size:20px!important;white-space:normal!important;}
+  #stage #weekDashboard .weekEventList{max-height:62vh!important;overflow-y:auto!important;-webkit-overflow-scrolling:touch!important;}
+  #stage #weekDashboard .weekEventRow{grid-template-columns:78px 22px minmax(0,1fr) 58px!important;gap:4px!important;padding:8px 2px!important;min-height:52px!important;align-items:center!important;}
+  #stage #weekDashboard .weekDay{font-size:13px!important;white-space:normal!important;line-height:1.25!important;}
+  #stage #weekDashboard .weekEventText{font-size:15.5px!important;line-height:1.3!important;white-space:normal!important;overflow-wrap:anywhere!important;}
+  #stage #weekDashboard .weekWhen{font-size:12.5px!important;white-space:normal!important;text-align:right!important;line-height:1.25!important;}
+  #stage #weekDashboard .weekHeaderActions button{min-height:38px!important;font-size:13px!important;padding:7px 9px!important;}
+  /* Meniny, narodeniny, sviatky */
+  #stage #celebrationsDashboard .celebrateList{max-height:62vh!important;overflow-y:auto!important;-webkit-overflow-scrolling:touch!important;}
+  #stage #celebrationsDashboard .celebrateDayGroup{grid-template-columns:64px minmax(0,1fr)!important;gap:6px!important;}
+  #stage #celebrationsDashboard .celebrateWeekday{font-size:14px!important;}
+  #stage #celebrationsDashboard .celebrateDateNumber{font-size:18px!important;}
+  #stage #celebrationsDashboard .celebrateName,#stage #celebrationsDashboard .celebrateEvents.multi .celebrateName,#stage #celebrationsDashboard #celebrateList .celebrateEvent.longHoliday .celebrateName{font-size:17.5px!important;line-height:1.25!important;}
+  #stage #celebrationsDashboard .celebrateType{font-size:12.5px!important;}
+  #stage #celebrationsDashboard .celebrateCountdown{font-size:14px!important;}
+  /* Svetové časy: dve dlaždice vedľa seba */
+  #stage #world .worldTiles{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px!important;}
+  #stage #world .worldTile{min-height:0!important;padding:10px!important;}
+  #stage #world .worldCity{font-size:16px!important;}
+  #stage #world .worldClock{font-size:24px!important;}
+  /* Rádio: status sa zalomí, neorezáva sa; väčšie tlačidlá staníc */
+  #stage #radioPanel{overflow:visible!important;}
+  #stage #radioPanel .radioControls{flex-wrap:wrap!important;height:auto!important;min-height:0!important;gap:9px!important;}
+  #stage #radioPanel .radioControls .radioInlineSettings{flex:1 1 100%!important;min-width:0!important;flex-wrap:wrap!important;gap:9px!important;}
+  #stage #radioPanel .radioControls #radioRotationStatus.radioInlineStatus{flex:1 1 100%!important;width:100%!important;min-width:0!important;max-width:100%!important;font-size:15px!important;line-height:1.35!important;white-space:normal!important;overflow:visible!important;text-overflow:clip!important;text-align:left!important;}
+  #stage #radioPanel .radioControls #radioSongRow #radioNowPlaying{font-size:14.5px!important;white-space:normal!important;overflow-wrap:anywhere!important;}
+  #stage #radioStations{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px!important;}
+  #stage #radioStations button{min-height:48px!important;font-size:14.5px!important;white-space:normal!important;overflow-wrap:anywhere!important;text-overflow:clip!important;line-height:1.2!important;padding:9px 6px!important;}
+  /* Správy: celý riadok na šírku, väčšie písmo */
+  #stage #historicalEvents{height:auto!important;min-height:0!important;flex-wrap:wrap!important;gap:6px!important;padding:12px!important;}
+  #stage #historicalEvents #eventScroll{flex:1 1 100%!important;max-width:100%!important;font-size:16.5px!important;line-height:1.35!important;}
+  #stage #historicalEvents #eventScroll a{font-size:16.5px!important;line-height:1.35!important;white-space:normal!important;overflow-wrap:anywhere!important;}
+  #stage #historicalEvents #eventScroll .newsTopic{font-size:12.5px!important;}
+  #stage #historicalEvents #newsUpdateStatus{font-size:11.5px!important;white-space:normal!important;max-width:100%!important;}
+}
+</style>
 </body>
 </html>
