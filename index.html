@@ -1,4 +1,4 @@
-
+<!DOCTYPE html>
 <html lang="sk">
 <head>
 <meta charset="UTF-8">
@@ -11915,6 +11915,98 @@ function renderFuel(panel,real){
  });
 }
 
+
+// HK Nitra: public club match reports + JOJ league table, independent of Firebase.
+const hockeyHome='https://hknitra.sk/', hockeyTable='https://jojsport.joj.sk/hokej/tipsport-liga/tabulky';
+const hockeySeed={match:{date:'2026-12-15',home:'Banská Bystrica',away:'HK Nitra',a:4,b:2,scorers:['Hrnka (23′)','Bajtek (44′)'],source:'https://hknitra.sk/nezaradene/v-banskej-bystrici-sme-nebodovali/'},table:{rank:6,points:43,played:27},matchAt:0,tableAt:0};
+let hockeyData=hockeySeed,hockeyBusy=false,hockeyMatchOK=false,hockeyTableOK=false;
+const hockeyCacheKey='dashboardHK_Nitra_v1';
+try{const saved=JSON.parse(localStorage.getItem(hockeyCacheKey)||'null');if(saved?.match?.date>=hockeySeed.match.date&&Number.isInteger(saved?.table?.rank))hockeyData=saved;}catch(e){}
+const hockeyText=s=>String(s||'').replace(/\s+/g,' ').trim();
+const hockeyIsNitra=s=>/^HK Nitra$/i.test(hockeyText(s));
+function hockeyShort(s){return hockeyText(s).replace(/^HC\s+[’'‘]?05\s+(?:TAM\s+)?/i,'').replace(/^HK\s+(?:Dukla\s+)?(?!Nitra$)/i,'').replace(/^HC\s+/i,'').replace(/^HKM\s+/i,'');}
+async function hockeyFetch(url){
+ try{const r=await fetch(url,{signal:AbortSignal.timeout(6000),cache:'no-store',credentials:'omit'});if(r.ok)return await r.text();}catch(e){}
+ const raw=await fetchTextViaCorsProxy(url,4500);if(!raw)throw Error('HK Nitra: zdroj nedostupný');return raw;
+}
+function hockeyDoc(raw){return new DOMParser().parseFromString(raw,'text/html');}
+function hockeyDate(doc){
+ const d=doc.querySelector('meta[property="article:published_time"]')?.content||doc.querySelector('time[datetime]')?.getAttribute('datetime');
+ if(d&&/^\d{4}-\d{2}-\d{2}/.test(d))return d.slice(0,10);
+ const t=hockeyText(doc.body.textContent),m=t.match(/\b(\d{1,2})\.\s*(januára|februára|marca|apríla|mája|júna|júla|augusta|septembra|októbra|novembra|decembra)\s+(20\d{2})/i);
+ if(!m)return null;
+ const month=['januára','februára','marca','apríla','mája','júna','júla','augusta','septembra','októbra','novembra','decembra'].indexOf(m[2].toLowerCase())+1;
+ return `${m[3]}-${String(month).padStart(2,'0')}-${m[1].padStart(2,'0')}`;
+}
+function hockeyParseReport(doc,url){
+ const date=hockeyDate(doc);if(!date)return null;
+ const elements=[...doc.querySelectorAll('p,h2,h3,h4,strong,b')].map(e=>hockeyText(e.textContent));
+ const text=hockeyText(doc.body.textContent);
+ // Require a finished score with period breakdown, rather than a preview or a live score.
+ const re=/(?:^|:\s*|\.\s+)([^:()–—]{2,85}?)\s+[–—-]\s+([^:()–—]{2,85}?)\s+(\d{1,2})\s*:\s*(\d{1,2})(?:\s*(?:pp|sn|po predĺžení|po nájazdoch))?\s*\(\s*\d+\s*:\s*\d+/i;
+ let match=null;
+ for(const line of [...elements,text]){const m=line.match(re);if(!m)continue;const home=hockeyText(m[1]),away=hockeyText(m[2]);if(hockeyIsNitra(home)===hockeyIsNitra(away))continue;match={date,home:hockeyShort(home),away:hockeyShort(away),a:+m[3],b:+m[4],source:url};break;}
+ if(!match)return null;
+ const goals=text.match(/(?:Góly|G[oó]l)\s*:\s*(.+?)(?=\s*(?:Rozhodcovia|Vylúčení|Vylúčenia|Presilovky|Diváci|Strely|Zostavy|Banská Bystrica:|Nitra:|HK Nitra:)\s*:?(?:\s|$)|$)/i);
+ const nitraHome=hockeyIsNitra(match.home),count=nitraHome?match.a:match.b;
+ match.scorers=count===0?[]:null;
+ if(goals&&count>0){
+  const parts=goals[1].replace(/\([^)]*\)/g,'').split(/\s+[–—-]\s+/);
+  if(parts.length===2){
+   const side=parts[nitraHome?0:1].replace(/[.\s]+$/,'');
+   const found=[...side.matchAll(/(?:^|,\s*|;\s*)(\d{1,2})\s*[.′']\s*([^,;]+?)(?=,\s*\d|;\s*\d|$)/g)].map(m=>hockeyText(m[2]).replace(/\s*\((?:pp|sn)\)$/i,'')+' ('+m[1]+'′)');
+   if(found.length===count)match.scorers=found;
+  }
+ }
+ return match;
+}
+function hockeyParseTable(doc){
+ for(const row of doc.querySelectorAll('tr')){
+  const cells=[...row.querySelectorAll('td,th')].map(e=>hockeyText(e.textContent));
+  const i=cells.findIndex(hockeyIsNitra);if(i<1||cells.length<i+9)continue;
+  const rank=parseInt(cells[i-1],10),played=Number(cells[i+1]),points=Number(cells[i+8]);
+  if(rank>=1&&rank<=20&&Number.isInteger(played)&&played>=0&&played<=100&&Number.isInteger(points)&&points>=0&&points<=played*3&&cells[i+8]!=='')return {rank,points,played};
+ }
+ return null;
+}
+async function hockeyLoadMatch(){
+ const doc=hockeyDoc(await hockeyFetch(hockeyHome));
+ const links=[...doc.querySelectorAll('h2 a[href],h3 a[href],h4 a[href],a:has(h2),a:has(h3)')].map(a=>{try{return new URL(a.getAttribute('href'),hockeyHome);}catch(e){return null;}}).filter(u=>u&&u.origin===new URL(hockeyHome).origin&&u.pathname.split('/').filter(Boolean).length>=2&&!/\/wp-|\/category\/|\/tag\//.test(u.pathname));
+ const urls=[...new Set(links.map(u=>u.href))].slice(0,6);if(!urls.length)throw Error('HK Nitra: články nenájdené');
+ // Most recent news is first; check the first six headlines, including reports after previews.
+ const reports=await Promise.allSettled(urls.map(async url=>hockeyParseReport(hockeyDoc(await hockeyFetch(url)),url)));
+ const latest=reports.filter(r=>r.status==='fulfilled'&&r.value).map(r=>r.value).sort((a,b)=>b.date.localeCompare(a.date))[0];
+ if(!latest||latest.date<hockeyData.match.date||latest.date>new Date().toISOString().slice(0,10))throw Error('HK Nitra: novší potvrdený výsledok nenájdený');
+ if(latest.date===hockeyData.match.date&&latest.scorers===null&&hockeyData.match.scorers!==null)latest.scorers=hockeyData.match.scorers;
+ return latest;
+}
+async function refreshHockey(){
+ if(hockeyBusy)return;hockeyBusy=true;
+ try{
+ const [match,table]=await Promise.allSettled([hockeyLoadMatch(),(async()=>{const t=hockeyParseTable(hockeyDoc(await hockeyFetch(hockeyTable)));if(!t||t.played<hockeyData.table.played)throw Error('HK Nitra: tabuľka nedostupná alebo staršia');return t;})()]);
+ hockeyMatchOK=match.status==='fulfilled';hockeyTableOK=table.status==='fulfilled';
+ hockeyData={match:hockeyMatchOK?match.value:hockeyData.match,table:hockeyTableOK?table.value:hockeyData.table,matchAt:hockeyMatchOK?Date.now():hockeyData.matchAt,tableAt:hockeyTableOK?Date.now():hockeyData.tableAt};
+ try{localStorage.setItem(hockeyCacheKey,JSON.stringify(hockeyData));}catch(e){}
+ }catch(e){hockeyMatchOK=false;hockeyTableOK=false;console.warn('HK Nitra:',e);}finally{hockeyBusy=false;}
+}
+// Check on opening, then every 15 minutes; display rotation is independent of the network.
+refreshHockey();setInterval(refreshHockey,15*60000);
+function renderHockey(panel){
+ let wrap=panel.querySelector('.hockeyNotice');if(!wrap){wrap=document.createElement('section');wrap.className='hockeyNotice';panel.append(wrap);}wrap.hidden=false;
+ const {match:m,table:t}=hockeyData;
+ const key=JSON.stringify([hockeyData,hockeyMatchOK,hockeyTableOK]);if(wrap.dataset.key===key)return;wrap.dataset.key=key;wrap.replaceChildren();
+ const el=(tag,cls,value,parent)=>{const x=document.createElement(tag);x.className=cls;x.textContent=value;parent.append(x);return x;};
+ const header=el('div','hkHeader','',wrap);el('strong','hkTitle','🏒 HK NITRA · Posledný zápas',header);
+ const date=m.date.split('-').reverse().join('.');el('span','hkDate',date+(hockeyMatchOK&&hockeyTableOK?'':' · uložené údaje'),header);
+ const score=el('div','hkScoreRow','',wrap);el('span','hkTeam',m.home,score);
+ const win=hockeyIsNitra(m.home)?m.a>m.b:m.b>m.a;
+ el('strong','hkScore '+(win?'win':'loss'),m.a+' : '+m.b,score);el('span','hkTeam',m.away,score);
+ const foot=el('div','hkFooter','',wrap);
+ const scorers=el('div','hkScorers','Strelci: '+(m.scorers===null?'nedostupní':m.scorers.length?m.scorers.join(', '):'bez gólu'),foot);
+ scorers.title=scorers.textContent;
+ const standing=el('div','hkStanding',(hockeyTableOK?'':'Posl. známa: ')+t.rank+'. miesto · '+t.points+' bodov',foot);standing.title='Tipsport liga · '+t.played+' zápasov';
+}
+
 function collect(real){
  const n=dashboardSkNow(real), out=[];
  const add=(id,title,value,detail,tone='normal',priority=0)=>out.push({id,title,value,detail,tone,priority});
@@ -11994,6 +12086,7 @@ function collect(real){
   if(ice)add('ice','⚠ Riziko námrazy',Number.isFinite(ice.temp)?num(ice.temp,1)+' °C':'Pozor',when(ice)+' · možná klzkosť','warn',ice.time-n<=3600000?2:0);
  }
  add('fuel','⛽ Ceny PHM','','Vráble + 20 km','free');
+ add('hockey','🏒 HK Nitra','','Tipsport liga');
  return out.sort((a,b)=>b.priority-a.priority);
 }
 function fitNoticeText(){}
@@ -12002,14 +12095,16 @@ function tick(force=false, real=new Date(Math.floor(Date.now()/1000)*1000)){
  if(timeline.parentNode!==box)box.append(timeline);box.classList.add('smartReady');
  const list=collect(real);if(!list.length)return;
  if(!panel||!panel.isConnected){panel=document.createElement('div');panel.id='smartNotice';panel.setAttribute('role','button');panel.tabIndex=0;panel.title='Kliknutím zobrazíte ďalšie upozornenie';for(const id of ['smartNoticeTitle','smartNoticeValue','smartNoticeDetail']){const el=document.createElement('div');el.id=id;panel.append(el);}host.prepend(panel);box.classList.add('smartReady');panel.addEventListener('click',()=>tick(true));panel.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();tick(true);}});}
- const now=Date.now(), old=list.find(e=>e.id===current), urgent=list.find(e=>e.priority>=2);let item=old;
- if(!old||(!force&&urgent&&urgent.priority>old.priority&&now-switched>2000)){item=urgent||list[0];}
- else if(force||now-switched>=8000){const pool=urgent&&!force?list.filter(e=>e.priority>=2):list;const i=pool.findIndex(e=>e.id===current);item=pool[(i+1)%pool.length];switched=now;}
+ const now=Date.now(), old=list.find(e=>e.id===current);let item=old;
+ if(!old){item=list[0];}
+ else if(force||now-switched>=10000){const i=list.findIndex(e=>e.id===current);item=list[(i+1)%list.length];switched=now;}
  if(item.id!==current){current=item.id;switched=now;panel.classList.remove('smartEnter');void panel.offsetWidth;panel.classList.add('smartEnter');}
  panel.dataset.tone=item.tone;
  panel.dataset.notice=item.id;
+ const hockey=panel.querySelector('.hockeyNotice');if(hockey)hockey.hidden=item.id!=='hockey';
+ const fuel=panel.querySelector('.fuelNotice');if(fuel)fuel.hidden=item.id!=='fuel';
  if(item.id==='fuel'){renderFuel(panel,real);return;}
- const fuel=panel.querySelector('.fuelNotice');if(fuel)fuel.hidden=true;
+ if(item.id==='hockey'){renderHockey(panel);return;}
  [item.title,item.value,item.detail].forEach((value,i)=>{
  const el=panel.children[i], max=[50,78,32][i];
  const key=value+'|'+panel.clientWidth+'|'+panel.clientHeight;
@@ -12471,5 +12566,35 @@ body::after{display:none!important;content:none!important;}
   }
 }
 </style>
+
+<style id="hk-nitra-notice-style">
+#stage #weekDashboard #smartNotice[data-notice="hockey"]{--notice-accent:#a8d7ff;background:linear-gradient(115deg,#235c96,#153768)!important;display:flex!important;align-items:stretch!important;padding:8px 16px!important;}
+#stage #weekDashboard #smartNotice[data-notice="hockey"] > :is(#smartNoticeTitle,#smartNoticeValue,#smartNoticeDetail){display:none!important;}
+#stage #weekDashboard #smartNotice .hockeyNotice[hidden]{display:none!important;}
+#stage #weekDashboard #smartNotice .hockeyNotice{width:100%;min-width:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:4px;line-height:1.12;}
+#stage #weekDashboard #smartNotice .hkHeader{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;}
+#stage #weekDashboard #smartNotice .hkTitle{font-size:24px;font-weight:850;color:#b9ddff!important;}
+#stage #weekDashboard #smartNotice .hkDate{font-size:15px;text-align:right;white-space:nowrap;}
+#stage #weekDashboard #smartNotice .hkScoreRow{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:12px;min-width:0;text-align:center;}
+#stage #weekDashboard #smartNotice .hkTeam{font-size:25px;font-weight:750;line-height:1.05;overflow-wrap:anywhere;}
+#stage #weekDashboard #smartNotice .hkScore{font-size:55px;line-height:1;font-weight:900;white-space:nowrap;font-variant-numeric:tabular-nums;}
+#stage #weekDashboard #smartNotice .hkScore.win{color:#a9f2b7!important;}
+#stage #weekDashboard #smartNotice .hkScore.loss{color:#ffabab!important;}
+#stage #weekDashboard #smartNotice .hkFooter{border-top:1px solid rgba(255,255,255,.25);padding-top:4px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;}
+#stage #weekDashboard #smartNotice .hkScorers{font-size:17px;font-weight:600;white-space:normal;overflow-wrap:anywhere;line-height:1.15;max-height:40px;overflow:auto;}
+#stage #weekDashboard #smartNotice .hkStanding{font-size:19px;font-weight:800;text-align:right;white-space:nowrap;}
+@media(max-width:900px){
+#stage #weekDashboard #smartNotice[data-notice="hockey"]{height:150px!important;padding:8px 10px!important;}
+#stage #weekDashboard #smartNotice .hkTitle{font-size:15px;}
+#stage #weekDashboard #smartNotice .hkDate{font-size:10px;white-space:normal;}
+#stage #weekDashboard #smartNotice .hkTeam{font-size:15px;}
+#stage #weekDashboard #smartNotice .hkScore{font-size:34px;}
+#stage #weekDashboard #smartNotice .hkScoreRow{gap:6px;}
+#stage #weekDashboard #smartNotice .hkFooter{grid-template-columns:1fr;gap:3px;}
+#stage #weekDashboard #smartNotice .hkScorers{font-size:12px;max-height:30px;}
+#stage #weekDashboard #smartNotice .hkStanding{font-size:15px;text-align:center;}
+}
+</style>
+
 </body>
 </html>
