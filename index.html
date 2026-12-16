@@ -12473,14 +12473,6 @@ function collect(real){
  const dayCount=k=>k===0?'Dnes':k===1?'1 deň':k>=2&&k<=4?k+' dni':k+' dní';
  const auditNext=calendar.find(e=>e.type==='audit');
  if(auditNext&&auditNext.show>=tomorrow){add('auditNext','📋 Najbližší audit',dayCount(daysUntil(auditNext.show)),auditNext.title+' · '+wallDay(auditNext.show),'normal');}
- // One holiday countdown, using the existing work-free calendar.
- const nextHoliday=calendar.find(e=>e.type==='holiday'&&daysUntil(e.show)>=0&&dashboardIsWorkHoliday(e.show));
- if(nextHoliday) add('holiday','🎄 Najbližší sviatok',dayCount(daysUntil(nextHoliday.show)),nextHoliday.title+' · '+wallDay(nextHoliday.show));
- // Weekend starts after Friday's regular shift (or earlier if Friday is off).
- const friday=at(15);friday.setDate(friday.getDate()+((5-n.getDay()+7)%7));
- const weekendStart=friday;
- if(n.getDay()===0||n.getDay()===6||(n.getDay()===5&&n>=friday))add('weekend','🏖 Víkend','Už je tu','Pekný víkend!');
- else {const ms=weekendStart-n, mins=Math.ceil(ms/60000), days=Math.floor(mins/1440), hours=Math.floor(mins%1440/60);add('weekend','🏖 Do víkendu',days?`${days} d ${hours} h`:countdown(ms),'Piatok o 15:00');}
  // Reuse the forecast already loaded by the weather panel. No additional API calls.
  const weather=window.dashboardWeatherLastGood, h=weather?.hourly;
  const stamp=weather?.current?.time;
