@@ -10436,7 +10436,8 @@ document.addEventListener('keydown',e=>{
   const list=document.getElementById('weekEventList');
   const form=document.getElementById('weekEditorForm');
   if(!panel || !list || !form)return;
-  let selected='audit';
+  let selected='leave';
+  const maxAgendaRows=7;
   let editorType='audit';
   let editorId=null;
   const kinds={audit:'Audit',leave:'Neprítomnosť',nameday:'Meniny',birthday:'Narodeniny',holiday:'Sviatok'};
@@ -10463,7 +10464,7 @@ document.addEventListener('keydown',e=>{
     render();
   }
   window.dashboardWeekMarkDataReady=markInitialDataReady;
-  const rotationTabs=['audit','leave','meeting'];
+  const rotationTabs=['leave','audit'];
   let rotationTimer=null;
   // Časy z Graph preferujeme ako ISO s explicitným offsetom/Z.
   // Ak v dátach offset chýba, predpokladá sa UTC (Graph predvolená odpoveď).
@@ -11010,6 +11011,14 @@ document.addEventListener('keydown',e=>{
     const hours=Math.floor(minutes/60);
     return 'o '+hours+' h';
   }
+  // Najviac sedem záznamov spolu; porady zostávajú v oboch snímkach rovnaké.
+  function selectAgendaRows(meetingRows,work,categoryType){
+    const shownMeetings=meetingRows.slice(0,maxAgendaRows-(work.length?1:0));
+    const capacity=maxAgendaRows-shownMeetings.length;
+    const category=work.filter(it=>it.type===categoryType);
+    const pageRows=category.slice(0,capacity);
+    return {shownMeetings,category,pageRows,visibleRows:[...shownMeetings,...pageRows]};
+  }
   // Spoločný zoznam s pôvodným rozložením 5 stĺpcov a pôvodnou veľkosťou písma.
   window.dashboardSmartMeetingSnapshot=()=>({fresh:meetingIsFresh(),events:normalizedMeetings(),date:meetingPayload?.datum});
   window.dashboardSmartCalendarSnapshot=()=>allItems(atMidnight(dashboardSkNow()));
@@ -11027,9 +11036,9 @@ document.addEventListener('keydown',e=>{
       const todayKey=localDateSk(now);
       const meetingRows=meetingIsFresh()?meetingEvents().filter(e=>e.koniec>now)
         .map(e=>({type:'meeting',title:e.nazov,start:e.zaciatok,end:e.koniec,show:e.zaciatok,meta:'Q_ME'})):[];
-      const maxRows=6;
-      const shownMeetings=meetingRows.slice(0,maxRows-(work.length?1:0));
-      const visibleRows=[...shownMeetings,...work.slice(0,maxRows-shownMeetings.length)];
+      const {shownMeetings,category,pageRows,visibleRows}=selectAgendaRows(meetingRows,work,selected);
+      const workHeading=selected==='leave'?'Neprítomnosť':'Audity';
+      if(!rotationTimer)startRotation();
       list.classList.toggle('qmeDense',visibleRows.length>=7);
       list.classList.remove('weekNearestOnly');
       list.classList.add('weekScrollable');
@@ -11042,8 +11051,8 @@ document.addEventListener('keydown',e=>{
       const liveCountdowns=[];
       visibleRows.forEach(it=>{
         const isMeeting=it.type==='meeting';
-        const group=isMeeting?(localDateSk(it.start)>todayKey?'Rezervácie · zajtra':'Rezervácie · dnes'):'Audity a neprítomnosti';
-        if(previousGroup!==group)html+='<div class="qmeGroupHeading" role="heading" aria-level="3">'+group+'</div>';
+        const group=isMeeting?(localDateSk(it.start)>todayKey?'Rezervácie · zajtra':'Rezervácie · dnes'):workHeading;
+        if(previousGroup!==group)html+='<div class="qmeGroupHeading" data-agenda-section="'+(isMeeting?'meeting':'work')+'" role="heading" aria-level="3">'+group+'</div>';
         previousGroup=group;
         const live=isMeeting&&it.start<=now&&now<it.end;
         const status=isMeeting?null:workEventStatus(it,now);
@@ -11068,6 +11077,10 @@ document.addEventListener('keydown',e=>{
           `<div class="weekKind" title="${escapeText(kind)}">${isMeeting?escapeText(kind):formatWorkTypes(kind)}</div>`+
           `<div class="weekWhen">${escapeText(when)}</div></div>`;
       });
+      if(!pageRows.length && visibleRows.length<maxAgendaRows)html+='<div class="qmeGroupHeading" data-agenda-section="work" role="heading" aria-level="3">'+workHeading+'</div><div class="weekEmpty workRotationEmpty">'+(selected==='leave'?'Žiadne plánované neprítomnosti.':'Žiadne plánované audity.')+'</div>';
+      const workMarker=html.indexOf('<div class="qmeGroupHeading" data-agenda-section="work"');
+      const meetingHtml=workMarker<0?html:html.slice(0,workMarker), workHtml=workMarker<0?'':html.slice(workMarker);
+      const meetingStructure=meetingHtml.replace(/(<div class="weekWhen">)[^<]*(<\/div>)/g,'$1$2');
       // Odpočty sa menia často. NEMENIŤ pri nich celé innerHTML:
       // opätovné vloženie všetkých uzlov každých 15 s spôsobovalo blikanie.
       // Dátum, názov, typ, poradie aj CSS triedy patria do podpisu štruktúry.
@@ -11084,7 +11097,17 @@ document.addEventListener('keydown',e=>{
         if(countdownChanged)requestAnimationFrame(()=>fitWorkRows(list));
       }else{
         const scroll=list.scrollTop;
-        list.innerHTML=html||'<div class="weekEmpty">Žiadne nadchádzajúce udalosti.</div>';
+        // Pri zmene snímky vymeníme iba pracovnú časť, nie existujúce uzly porád.
+        const oldWork=list.querySelector('[data-agenda-section="work"]');
+        if(oldWork&&list.dataset.meetingStructure===meetingStructure){
+          for(const [i,el] of [...list.querySelectorAll('.reservationRow>.weekWhen')].entries()){
+            if(el.textContent!==liveCountdowns[i])el.textContent=liveCountdowns[i];
+          }
+          let node=oldWork;
+          while(node){const next=node.nextSibling;node.remove();node=next;}
+          list.insertAdjacentHTML('beforeend',workHtml);
+        }else list.innerHTML=html;
+        list.dataset.meetingStructure=meetingStructure;
         list.dataset.renderStructure=structure;
         list.scrollTop=scroll;
         // Zjednotená dátumová šírka, aj keď pribudne dlhý interval.
@@ -11094,7 +11117,9 @@ document.addEventListener('keydown',e=>{
           if(ctx && dates.length){
             const css=getComputedStyle(dates[0]);
             ctx.font='750 25px '+(css.fontFamily||'Arial, sans-serif');
-            const widest=Math.max(...dates.map(cell=>ctx.measureText(cell.textContent.trim()).width));
+            // Rovnaká šírka dátumu v oboch snímkach, aby sa porady neposúvali.
+            const allDateLabels=[...shownMeetings.map(it=>meetingClock.format(it.start)+' – '+meetingClock.format(it.end)),...work.map(it=>daysDiff(it.end,it.start)>0?shortDateOnly(it.start)+' – '+shortDateOnly(it.end):shortDate(it.show))];
+            const widest=Math.max(...allDateLabels.map(label=>ctx.measureText(label).width));
             const isMobile=window.matchMedia('(max-width:900px)').matches;
             const colWidth=isMobile?Math.min(92,Math.max(72,Math.ceil(widest+8))):
               Math.min(245,Math.max(165,Math.ceil(widest+15)));
@@ -11107,12 +11132,13 @@ document.addEventListener('keydown',e=>{
         }catch(e){console.warn('Šírka dátumu:',e);}
         requestAnimationFrame(()=>fitWorkRows(list));
       }
-      const total=meetingRows.length+work.length;
+      const total=meetingRows.length+category.length;
       if(counter){const nextCounter=visibleRows.length+' z '+total+' '+countWord(total);if(counter.textContent!==nextCounter)counter.textContent=nextCounter;}
       renderCelebrations(all,today,now);
     }catch(err){console.warn('Prehľad udalostí:',err);list.innerHTML='<div class="weekEmpty">Údaje sa momentálne nepodarilo zobraziť.</div>';}
   }
   function setTab(tab){
+    if(!rotationTabs.includes(tab))return;
     selected=tab;
     weekTabs.forEach(b=>{const active=b.dataset.weekType===tab;b.classList.toggle('active',active);b.setAttribute('aria-selected',String(active));});
     document.getElementById('weekAddButton').hidden=!['audit','leave'].includes(tab);
@@ -11129,7 +11155,7 @@ document.addEventListener('keydown',e=>{
     },10000);
   }
   weekTabs.forEach(b=>b.addEventListener('click',()=>{setTab(b.dataset.weekType);startRotation();}));
-  // Spoločná tabuľka: automatická rotácia je vypnutá.
+  // Automatické striedanie pracovnej časti je nezávislé od porád.
   document.getElementById('weekQuickAudit').addEventListener('click',()=>openEditor('audit',null));
   document.getElementById('weekQuickLeave').addEventListener('click',()=>openEditor('leave',null));
   document.getElementById('weekAddButton').addEventListener('click',()=>openEditor(selected,null));
@@ -13016,8 +13042,8 @@ body::after{display:none!important;content:none!important;}
     flex:0 0 auto!important;
     height:auto!important;
     min-height:0!important;
-    max-height:62vh!important;
-    overflow-y:auto!important;
+    max-height:none!important;
+    overflow-y:visible!important;
     -webkit-overflow-scrolling:touch!important;
   }
 }
@@ -13083,6 +13109,16 @@ body::after{display:none!important;content:none!important;}
 <style id="sport-api-health-style">
 #stage #apiStatusPanel{max-height: min(940px,calc(100vh - 40px));overflow-y:auto;overflow-x:hidden;box-sizing:border-box;overscroll-behavior:contain;scrollbar-width:thin;}
 @media(max-width:900px){#stage #apiStatusPanel{max-height:calc(100dvh - 45px)!important;width:min(360px,85vw)!important;}}
+</style>
+
+<style id="week-work-rotation-2026">
+/* Porady ostávajú hore; len pracovná časť sa mení. */
+#stage #weekDashboard #weekEventList .workRotationEmpty{flex:1 0 auto!important;min-height:32px!important;padding:8px 4px!important;}
+@media(min-width:901px){
+  #stage #weekDashboard #weekEventList.weekScrollable > .reservationRow{flex:0 0 40px!important;min-height:40px!important;max-height:40px!important;}
+  #stage #weekDashboard #weekEventList.weekScrollable.qmeDense > .reservationRow{flex:0 0 40px!important;min-height:40px!important;max-height:40px!important;}
+  #stage #weekDashboard #weekEventList .reservationRow + [data-agenda-section="work"]{margin-top:8px!important;}
+}
 </style>
 </body>
 </html>
